@@ -2,10 +2,11 @@
 
 use {
     fips204::{
-        Ph, ml_dsa_44,
+        ml_dsa_44, pre_hash,
         traits::{KeyGen, SerDes, Signer},
     },
     solana_ml_dsa::ml_dsa_44::VerifyingKey,
+    solana_sha256_hasher::hashv,
     spl_mldsa44_programmatic_signer_interface::{
         signing::{CONTEXT, verify},
         state::{IDENTITY_LEN, Identity, PREPARED_KEY_OFFSET, PREPARED_VERSION, PUBLIC_KEY_OFFSET},
@@ -73,7 +74,12 @@ fn rejects_tampering_wrong_key_context_and_hash_ml_dsa() {
     let no_context = sk.try_sign_with_seed(&[9; 32], &message, &[]).unwrap();
     assert!(!check(&pk, &message, &no_context));
     let hash_ml_dsa = sk
-        .try_hash_sign_with_seed(&[9; 32], &message, CONTEXT, &Ph::SHA256)
+        .try_hash_sign_with_seed(
+            &[9; 32],
+            hashv(&[&message]).as_bytes(),
+            CONTEXT,
+            &pre_hash::SHA2_256,
+        )
         .unwrap();
     assert!(!check(&pk, &message, &hash_ml_dsa));
 }
