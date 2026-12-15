@@ -2586,6 +2586,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
+name = "fips204"
+version = "0.4.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9fb5a367b9846933e271a3c2a992930743f82ae5e8cb7faa780715a80fa0b15"
+dependencies = [
+ "rand_core 0.6.4",
+ "sha2 0.10.9",
+ "sha3",
+ "zeroize",
+]
+
+[[package]]
 name = "five8"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7920,6 +7932,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "solana-ml-dsa"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3b2840a15081fc4be37b89d0bb5f38e37816db317eda08a9304ecc6143d736f"
+dependencies = [
+ "solana-shake",
+]
+
+[[package]]
 name = "solana-msg"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8984,6 +9005,12 @@ dependencies = [
  "solana-define-syscall 5.4.0",
  "solana-hash-512",
 ]
+
+[[package]]
+name = "solana-shake"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01afca2d63fff9bb19b61ee09ecc0a7a570b949aee24544d4dc4301a78887d06"
 
 [[package]]
 name = "solana-short-vec"
@@ -10233,6 +10260,41 @@ checksum = "3745d384b0afee980d43d62b66c27bdcbbd03507732b8d3626d3413cb72084f2"
 dependencies = [
  "solana-instruction 3.5.1",
  "solana-pubkey 4.4.0",
+]
+
+[[package]]
+name = "spl-mldsa44-programmatic-signer-interface"
+version = "0.1.0"
+dependencies = [
+ "fips204",
+ "solana-address 2.9.0",
+ "solana-hash",
+ "solana-ml-dsa",
+ "solana-program-error",
+ "solana-sha256-hasher",
+ "spl-programmatic-signer-core",
+ "wincode",
+]
+
+[[package]]
+name = "spl-mldsa44-programmatic-signer-program"
+version = "0.1.0"
+dependencies = [
+ "fips204",
+ "mollusk-svm",
+ "mollusk-svm-result",
+ "pinocchio",
+ "solana-account",
+ "solana-address 2.9.0",
+ "solana-hash",
+ "solana-instruction 4.0.0",
+ "solana-message",
+ "solana-ml-dsa",
+ "solana-program-error",
+ "solana-rent",
+ "solana-system-interface",
+ "spl-mldsa44-programmatic-signer-interface",
+ "spl-programmatic-signer-core",
 ]
 
 [[package]]
