@@ -12,19 +12,42 @@ use {
 pub const NONCE_INIT_TAG: &[u8] = b"spl-programmatic-signer::nonce::init::v1";
 pub const NONCE_EXECUTE_TAG: &[u8] = b"spl-programmatic-signer::nonce::execute::v1";
 
+/// Leading discriminator byte identifying program-owned account layouts.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountDiscriminator {
+    /// Zeroed, uninitialized account.
+    Uninitialized = 0,
+    /// Initialized [`Nonce`] account.
+    Nonce = 1,
+}
+
+impl AccountDiscriminator {
+    /// Returns whether account data is uninitialized (empty or leading `Uninitialized` byte).
+    #[inline]
+    pub fn is_uninitialized(data: &[u8]) -> bool {
+        data.first()
+            .is_none_or(|&tag| tag == Self::Uninitialized as u8)
+    }
+}
+
 /// On-chain data for a caller-created nonce account.
 ///
 /// One authority can control any number of independent nonce accounts. This is useful for
 /// when that authority wants to prepare or submit more than one transaction concurrently.
-#[derive(Clone, Debug, Default, PartialEq, SchemaRead, SchemaWrite)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, SchemaRead, SchemaWrite)]
 #[wincode(assert_zero_copy)]
 #[repr(C)]
 #[cfg_attr(
     feature = "codama",
     derive(CodamaAccount),
-    codama(discriminator(size = 72))
+    codama(discriminator(field = "discriminator", offset = 0)),
+    codama(discriminator(size = 73))
 )]
 pub struct Nonce {
+    /// Account discriminator (`1` for an initialized [`Nonce`], `0` when uninitialized).
+    #[cfg_attr(feature = "codama", codama(value = 1))]
+    discriminator: u8,
     /// Single-use value that prevents a signed execution message from being replayed.
     #[cfg_attr(feature = "codama", codama(type = public_key))]
     pub nonce: Hash,
@@ -36,12 +59,21 @@ pub struct Nonce {
     pub initialize_slot: U64,
 }
 
-// U64 does not implement Eq, but this will compare the byte array which works
-// solana-sdk is being updated to add Eq: https://github.com/anza-xyz/solana-sdk/pull/962
-impl Eq for Nonce {}
-
 impl Nonce {
-    pub const LEN: usize = HASH_BYTES + ADDRESS_BYTES + core::mem::size_of::<U64>();
+    pub const DISCRIMINATOR: u8 = AccountDiscriminator::Nonce as u8;
+
+    pub const LEN: usize = 1 + HASH_BYTES + ADDRESS_BYTES + core::mem::size_of::<U64>();
+
+    /// Constructs an initialized Nonce.
+    #[inline]
+    pub fn new(nonce: Hash, authority: Address, initialize_slot: u64) -> Self {
+        Self {
+            discriminator: Self::DISCRIMINATOR,
+            nonce,
+            authority,
+            initialize_slot: initialize_slot.into(),
+        }
+    }
 
     /// Derives the value for a newly initialized nonce account.
     pub fn derive_initial_nonce(
@@ -57,18 +89,18 @@ impl Nonce {
         ])
     }
 
-    /// Derives the value that follows this nonce after `Execute`.
+    /// Derives the value that follows `current_nonce` after `Execute`.
     pub fn derive_execute_nonce(
-        &self,
         program_id: &Address,
         nonce_account: &Address,
+        current_nonce: &Hash,
         message_hash: &Hash,
     ) -> Hash {
         hashv(&[
             NONCE_EXECUTE_TAG,        // domain-separates execution from initialization
             program_id.as_array(),    // binds the derivation to the program address
             nonce_account.as_array(), // binds each successor to the nonce-account address
-            self.nonce.as_bytes(),    // makes the successor depend on the current nonce
+            current_nonce.as_bytes(), // makes the successor depend on the current nonce
             message_hash.as_bytes(),  // binds the successor to the authorized execution message
         ])
     }
@@ -99,13 +131,11 @@ impl Nonce {
 
     /// Borrows initialized nonce state from account data.
     ///
-    /// Requires exactly [`Self::LEN`] bytes and rejects the all-zero, uninitialized state.
+    /// Requires exactly [`Self::LEN`] bytes and [`Self::DISCRIMINATOR`].
     #[inline]
     pub fn view(account_data: &[u8]) -> Result<&Self, DecodeError> {
         let state = Self::view_maybe_uninitialized(account_data)?;
-        if !state.is_initialized() {
-            return Err(DecodeError::Uninitialized);
-        }
+        state.validate_initialized()?;
         Ok(state)
     }
 
@@ -116,23 +146,32 @@ impl Nonce {
     #[inline]
     pub fn view_mut(account_data: &mut [u8]) -> Result<&mut Self, DecodeError> {
         let state = Self::view_maybe_uninitialized_mut(account_data)?;
-        if !state.is_initialized() {
-            return Err(DecodeError::Uninitialized);
-        }
+        state.validate_initialized()?;
         Ok(state)
     }
 
-    /// Returns whether the nonce state is initialized, meaning any field is nonzero.
+    #[inline]
+    fn validate_initialized(&self) -> Result<(), DecodeError> {
+        if !self.is_initialized() {
+            return Err(DecodeError::Uninitialized);
+        }
+        if self.discriminator != Self::DISCRIMINATOR {
+            return Err(DecodeError::InvalidData);
+        }
+        Ok(())
+    }
+
+    /// Returns whether the account has a nonzero discriminator.
     #[inline]
     pub fn is_initialized(&self) -> bool {
-        self != &Self::default()
+        self.discriminator != AccountDiscriminator::Uninitialized as u8
     }
 }
 
 #[cfg(test)]
 mod tests {
     use {
-        super::{Address, Hash, Nonce},
+        super::{AccountDiscriminator, Address, Hash, Nonce},
         crate::error::DecodeError,
         alloc::vec,
         core::mem::{align_of, size_of},
@@ -143,17 +182,21 @@ mod tests {
     fn layout_matches_wincode_serialized_size() {
         assert_eq!(size_of::<Nonce>(), Nonce::LEN);
         assert_eq!(align_of::<Nonce>(), 1);
+        assert_eq!(Nonce::LEN, 73);
 
-        let account = Nonce {
-            nonce: Hash::new_from_array([1; 32]),
-            authority: Address::new_from_array([2; 32]),
-            initialize_slot: 42.into(),
-        };
+        let account = Nonce::new(
+            Hash::new_from_array([1; 32]),
+            Address::new_from_array([2; 32]),
+            42,
+        );
 
         assert_eq!(
             wincode::serialized_size(&account).unwrap() as usize,
             Nonce::LEN
         );
+        let bytes = wincode::serialize(&account).unwrap();
+        assert_eq!(bytes[0], Nonce::DISCRIMINATOR);
+        assert_eq!(bytes.len(), Nonce::LEN);
     }
 
     #[test]
@@ -170,35 +213,33 @@ mod tests {
                 .unwrap()
         );
 
-        let state = Nonce {
-            nonce: "GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq"
-                .parse::<Hash>()
-                .unwrap(),
-            authority: Address::default(),
-            initialize_slot: 42.into(),
-        };
+        let current_nonce: Hash = "GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq"
+            .parse()
+            .unwrap();
         assert_eq!(
-            state.derive_execute_nonce(&program_id, &nonce_account, &message_hash),
+            Nonce::derive_execute_nonce(&program_id, &nonce_account, &current_nonce, &message_hash),
             "rgbZ9Fp4bPiLtLk1n3PtY6TExCek2irAuPo8p4m5uoN"
                 .parse::<Hash>()
                 .unwrap()
         );
     }
 
+    #[test_case(0, 0, 0; "zero fields with discriminator")]
     #[test_case(1, 0, 0; "nonzero nonce only")]
     #[test_case(0, 2, 0; "nonzero authority only")]
     #[test_case(0, 0, 42; "nonzero initialize slot only")]
     #[test_case(1, 2, 42; "all fields nonzero")]
     fn views_decode_initialized_state(nonce: u8, authority: u8, initialize_slot: u64) {
         let mut data = [0; Nonce::LEN];
-        data[..32].fill(nonce);
-        data[32..64].fill(authority);
-        data[64..].copy_from_slice(&initialize_slot.to_le_bytes());
-        let expected = Nonce {
-            nonce: Hash::new_from_array([nonce; 32]),
-            authority: Address::new_from_array([authority; 32]),
-            initialize_slot: initialize_slot.into(),
-        };
+        data[0] = Nonce::DISCRIMINATOR;
+        data[1..33].fill(nonce);
+        data[33..65].fill(authority);
+        data[65..].copy_from_slice(&initialize_slot.to_le_bytes());
+        let expected = Nonce::new(
+            Hash::new_from_array([nonce; 32]),
+            Address::new_from_array([authority; 32]),
+            initialize_slot,
+        );
 
         assert!(expected.is_initialized());
         assert_eq!(Nonce::view_maybe_uninitialized(&data).unwrap(), &expected);
@@ -225,6 +266,35 @@ mod tests {
         assert_eq!(Nonce::view_mut(&mut data), Err(DecodeError::Uninitialized));
     }
 
+    #[test_case(0, false, DecodeError::Uninitialized; "zero tag with nonzero payload")]
+    #[test_case(2, true, DecodeError::InvalidData; "next tag")]
+    #[test_case(u8::MAX, true, DecodeError::InvalidData; "max tag")]
+    fn views_reject_invalid_discriminators(tag: u8, initialized: bool, expected: DecodeError) {
+        let mut data = [1; Nonce::LEN];
+        data[0] = tag;
+
+        assert_eq!(
+            Nonce::view_maybe_uninitialized(&data)
+                .unwrap()
+                .is_initialized(),
+            initialized
+        );
+        assert_eq!(AccountDiscriminator::is_uninitialized(&data), !initialized);
+        assert_eq!(Nonce::view(&data), Err(expected));
+        assert_eq!(Nonce::view_mut(&mut data), Err(expected));
+    }
+
+    #[test]
+    fn account_discriminator_detects_uninitialized_slices() {
+        assert!(AccountDiscriminator::is_uninitialized(&[]));
+        assert!(AccountDiscriminator::is_uninitialized(&[0]));
+        assert!(AccountDiscriminator::is_uninitialized(&[0, 1, 2]));
+        assert!(!AccountDiscriminator::is_uninitialized(&[
+            Nonce::DISCRIMINATOR
+        ]));
+        assert!(!AccountDiscriminator::is_uninitialized(&[2]));
+    }
+
     #[test]
     fn views_accept_unaligned_data() {
         #[repr(align(8))]
@@ -232,11 +302,11 @@ mod tests {
 
         let mut storage = AlignedData([1; Nonce::LEN + 1]);
         let data = &mut storage.0[1..];
-        let expected = Nonce {
-            nonce: Hash::new_from_array([1; 32]),
-            authority: Address::new_from_array([1; 32]),
-            initialize_slot: u64::from_le_bytes([1; 8]).into(),
-        };
+        let expected = Nonce::new(
+            Hash::new_from_array([1; 32]),
+            Address::new_from_array([1; 32]),
+            u64::from_le_bytes([1; 8]),
+        );
         assert_eq!(Nonce::view_maybe_uninitialized(data).unwrap(), &expected);
         assert_eq!(
             Nonce::view_maybe_uninitialized_mut(data).unwrap(),
@@ -273,14 +343,15 @@ mod tests {
     ) {
         let mut data = [initial; Nonce::LEN];
         let state = view(&mut data).unwrap();
-        *state = Nonce {
-            nonce: Hash::new_from_array([2; 32]),
-            authority: Address::new_from_array([3; 32]),
-            initialize_slot: 42.into(),
-        };
+        *state = Nonce::new(
+            Hash::new_from_array([2; 32]),
+            Address::new_from_array([3; 32]),
+            42,
+        );
 
-        assert_eq!(&data[..32], &[2; 32]);
-        assert_eq!(&data[32..64], &[3; 32]);
-        assert_eq!(&data[64..], &42u64.to_le_bytes());
+        assert_eq!(data[0], Nonce::DISCRIMINATOR);
+        assert_eq!(&data[1..33], &[2; 32]);
+        assert_eq!(&data[33..65], &[3; 32]);
+        assert_eq!(&data[65..], &42u64.to_le_bytes());
     }
 }
