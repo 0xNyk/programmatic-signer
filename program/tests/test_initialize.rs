@@ -1,6 +1,6 @@
 use {
     crate::helpers::{
-        common::{MOCK_PROGRAM_ID, decode_state, init_mollusk},
+        common::{decode_state, init_mollusk},
         initialize_builder::InitializeBuilder,
         nonce_account_builder::NonceAccountBuilder,
     },
@@ -12,7 +12,8 @@ use {
     solana_program_error::ProgramError,
     solana_rent::Rent,
     solana_system_interface::instruction::create_account,
-    spl_programmatic_signer_core::{
+    spl_programmatic_signer_interface::{
+        ID,
         instruction::initialize_nonce,
         state::{NONCE_INIT_TAG, Nonce},
     },
@@ -31,12 +32,8 @@ fn initialize_rejects_unknown_instruction_discriminator() {
 
 #[test]
 fn initialize_rejects_trailing_instruction_data() {
-    let mut data_with_trailing_byte = initialize_nonce(
-        &MOCK_PROGRAM_ID,
-        &Address::new_unique(),
-        &Address::new_unique(),
-    )
-    .data;
+    let mut data_with_trailing_byte =
+        initialize_nonce(&ID, &Address::new_unique(), &Address::new_unique()).data;
     data_with_trailing_byte.push(0);
 
     InitializeBuilder::default()
@@ -49,7 +46,7 @@ fn initialize_rejects_trailing_instruction_data() {
 fn initialize_rejects_missing_accounts() {
     let nonce_account = NonceAccountBuilder::new().build();
     let authority = (Address::new_unique(), Account::default());
-    let mut instruction = initialize_nonce(&MOCK_PROGRAM_ID, &nonce_account.0, &authority.0);
+    let mut instruction = initialize_nonce(&ID, &nonce_account.0, &authority.0);
     instruction.accounts.pop(); // drop the SlotHashes account meta
 
     init_mollusk().process_and_validate_instruction(
@@ -74,7 +71,7 @@ fn initialize_rejects_wrong_slot_hashes_account() {
     let authority = (Address::new_unique(), Account::default());
     let wrong_slot_hashes = (Address::new_unique(), Account::default());
 
-    let mut instruction = initialize_nonce(&MOCK_PROGRAM_ID, &nonce_account.0, &authority.0);
+    let mut instruction = initialize_nonce(&ID, &nonce_account.0, &authority.0);
     instruction.accounts.pop(); // drop the real SlotHashes meta
     instruction
         .accounts
@@ -134,6 +131,14 @@ fn initialize_rejects_reinitialization() {
         .nonce_account((nonce_account_address, initialized))
         .check(Check::err(ProgramError::AccountAlreadyInitialized))
         .execute();
+
+    // A 73-byte account with another nonzero discriminator must also be rejected.
+    let mut foreign_tag = vec![0; Nonce::LEN];
+    foreign_tag[0] = 2;
+    InitializeBuilder::default()
+        .nonce_account(NonceAccountBuilder::new().data(foreign_tag).build())
+        .check(Check::err(ProgramError::AccountAlreadyInitialized))
+        .execute();
 }
 
 #[test]
@@ -152,7 +157,7 @@ fn initialize_writes_expected_state() {
     let state = decode_state(result.get_account(&nonce_account_address).unwrap());
 
     let slot_hash = init_mollusk().sysvars.slot_hashes.first().unwrap().hash;
-    let program_id = MOCK_PROGRAM_ID.to_bytes();
+    let program_id = ID.to_bytes();
     let nonce_account_address = nonce_account_address.to_bytes();
     let slot_hash = slot_hash.to_bytes();
     assert_eq!(
@@ -193,9 +198,9 @@ fn create_account_creates_and_initializes_nonce_account() {
                 &nonce_account_address,
                 rent_lamports,
                 Nonce::LEN as u64,
-                &MOCK_PROGRAM_ID,
+                &ID,
             ),
-            initialize_nonce(&MOCK_PROGRAM_ID, &nonce_account_address, &authority_address),
+            initialize_nonce(&ID, &nonce_account_address, &authority_address),
         ],
         &[
             (
@@ -255,7 +260,7 @@ fn initialize_rejects_readonly_nonce_account() {
     let authority = Address::new_unique();
     let (nonce_address, nonce_account) = NonceAccountBuilder::new().build();
 
-    let mut ix = initialize_nonce(&MOCK_PROGRAM_ID, &nonce_address, &authority);
+    let mut ix = initialize_nonce(&ID, &nonce_address, &authority);
     ix.accounts[0] = AccountMeta::new_readonly(nonce_address, false);
 
     mollusk.process_and_validate_instruction(
@@ -280,7 +285,7 @@ fn initialize_rejects_empty_slot_hashes_sysvar() {
         mollusk.sysvars.keyed_account_for_slot_hashes_sysvar();
     slot_hashes_account.data = vec![0; 8];
 
-    let ix = initialize_nonce(&MOCK_PROGRAM_ID, &nonce_address, &authority);
+    let ix = initialize_nonce(&ID, &nonce_address, &authority);
     mollusk.process_and_validate_instruction(
         &ix,
         &[
@@ -299,7 +304,7 @@ fn initialize_accepts_extra_accounts() {
     let extra = Address::new_unique();
     let (nonce_address, nonce_account) = NonceAccountBuilder::new().build();
 
-    let mut ix = initialize_nonce(&MOCK_PROGRAM_ID, &nonce_address, &authority);
+    let mut ix = initialize_nonce(&ID, &nonce_address, &authority);
     ix.accounts.push(AccountMeta::new_readonly(extra, false));
 
     let result = mollusk.process_and_validate_instruction(

@@ -1,7 +1,5 @@
 use {
-    crate::helpers::common::{
-        MOCK_PROGRAM_ID, decode_state, init_mollusk, initialize_nonce_account,
-    },
+    crate::helpers::common::{decode_state, init_mollusk, initialize_nonce_account},
     mollusk_svm::{
         Mollusk,
         result::{Check, InstructionResult},
@@ -10,24 +8,54 @@ use {
     solana_address::Address,
     solana_hash::Hash,
     solana_instruction::{AccountMeta, Instruction},
+    solana_keypair::Keypair,
     solana_message::v1,
     solana_program_error::ProgramError,
-    solana_sha256_hasher::hashv,
+    solana_signer::Signer as _,
     solana_system_interface::instruction::transfer,
-    spl_programmatic_signer_core::{
+    spl_programmatic_signer_interface::{
+        ID,
         instruction::{AccountIndex, AuthoritySignature, execute},
         message::execution_message,
         pda::ProgrammaticSigner,
+        schemes::{Scheme, ed25519},
     },
     std::collections::BTreeMap,
 };
 
 pub const DEFAULT_TRANSFER_LAMPORTS: u64 = 1_000_000;
 
+#[derive(Clone, Copy)]
+pub struct TestSignature {
+    pub account_index: AccountIndex,
+    pub signature: ed25519::Signature,
+}
+
 type MessageMutation = Box<dyn FnOnce(&mut v1::Message)>;
-type SignaturesMutation = Box<dyn FnOnce(&mut Vec<AuthoritySignature<Hash>>)>;
+type SignaturesMutation = Box<dyn FnOnce(&v1::Message, &mut Vec<TestSignature>)>;
 type RelaySignersMutation = Box<dyn FnOnce(&mut Vec<AccountIndex>)>;
 type IxMutation = Box<dyn FnOnce(&mut Instruction)>;
+
+enum Authority<'a> {
+    Signed(&'a Keypair),
+    Unsigned(Address),
+}
+
+impl<'a> Authority<'a> {
+    fn pubkey(&self) -> Address {
+        match self {
+            Self::Signed(kp) => kp.pubkey(),
+            Self::Unsigned(addr) => *addr,
+        }
+    }
+
+    fn keypair(&self) -> Option<&'a Keypair> {
+        match self {
+            Self::Signed(kp) => Some(kp),
+            Self::Unsigned(_) => None,
+        }
+    }
+}
 
 pub fn funded_account() -> Account {
     Account {
@@ -36,10 +64,14 @@ pub fn funded_account() -> Account {
     }
 }
 
-/// Builds and runs an `Execute` instruction in Mollusk using `MockScheme`.
+pub fn ed25519_signature(authority: &Keypair, message: &v1::Message) -> ed25519::Signature {
+    *authority.sign_message(&message.serialize()).as_array()
+}
+
+/// Builds and runs an `Execute` instruction in Mollusk against the program.
 pub struct ExecuteBuilder<'a> {
     mollusk: Mollusk,
-    authorities: Vec<Address>,
+    authorities: Vec<Authority<'a>>,
     nonce_account: Option<(Address, Account)>,
     nonce_authority: Option<Address>,
     expected_nonce: Option<Hash>,
@@ -83,8 +115,13 @@ impl<'a> ExecuteBuilder<'a> {
         self
     }
 
-    pub fn authority(mut self, authority: Address) -> Self {
-        self.authorities.push(authority);
+    pub fn authority(mut self, authority: &'a Keypair) -> Self {
+        self.authorities.push(Authority::Signed(authority));
+        self
+    }
+
+    pub fn unsigned_authority(mut self, authority: Address) -> Self {
+        self.authorities.push(Authority::Unsigned(authority));
         self
     }
 
@@ -130,7 +167,7 @@ impl<'a> ExecuteBuilder<'a> {
 
     pub fn mutate_signatures(
         mut self,
-        mutation: impl FnOnce(&mut Vec<AuthoritySignature<Hash>>) + 'static,
+        mutation: impl FnOnce(&v1::Message, &mut Vec<TestSignature>) + 'static,
     ) -> Self {
         self.signatures_mutations.push(Box::new(mutation));
         self
@@ -215,13 +252,19 @@ impl<'a> ExecuteBuilder<'a> {
             mut checks,
         } = self;
 
+        let default_authority;
         let authorities = if authorities.is_empty() {
-            vec![Address::new_unique()]
+            default_authority = Keypair::new();
+            vec![Authority::Signed(&default_authority)]
         } else {
             authorities
         };
+        let authority_pubkeys = authorities
+            .iter()
+            .map(Authority::pubkey)
+            .collect::<Vec<_>>();
         let programmatic_signer =
-            ProgrammaticSigner::derive_address(&MOCK_PROGRAM_ID, &authorities[0]);
+            ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority_pubkeys[0]);
         let nonce_authority = nonce_authority.unwrap_or(programmatic_signer);
         let (nonce_address, initial_nonce_account) =
             nonce_account.unwrap_or_else(|| initialize_nonce_account(&mollusk, &nonce_authority));
@@ -237,12 +280,12 @@ impl<'a> ExecuteBuilder<'a> {
                 )]
             });
             execution_message(
-                &MOCK_PROGRAM_ID,
+                &ID,
                 &nonce_address,
                 &nonce_authority,
                 expected_nonce,
                 &payload,
-                &authorities,
+                &authority_pubkeys,
             )
             .unwrap()
         });
@@ -251,9 +294,13 @@ impl<'a> ExecuteBuilder<'a> {
         }
 
         let signatures = build_signatures(&message, &authorities, signatures_mutations);
+        let borrowed_signatures = signatures
+            .iter()
+            .map(|sig| AuthoritySignature::ed25519(sig.account_index, &sig.signature))
+            .collect();
         let relay_signers = build_relay_signers(&message, &relay_signers, relay_signers_mutations);
 
-        let mut ix = execute(&MOCK_PROGRAM_ID, signatures, relay_signers, &message);
+        let mut ix = execute(&ID, borrowed_signatures, relay_signers, &message);
         for mutation in execute_ix_mutations {
             mutation(&mut ix);
         }
@@ -263,7 +310,7 @@ impl<'a> ExecuteBuilder<'a> {
             &ix,
             programmatic_signer,
             nonce_address,
-            &initial_nonce_account,
+            initial_nonce_account,
             account_overrides,
         );
 
@@ -283,31 +330,32 @@ impl<'a> ExecuteBuilder<'a> {
     }
 }
 
-pub fn mock_signature(authority: &Address, message: &v1::Message) -> Hash {
-    hashv(&[authority.as_ref(), &message.serialize()])
-}
-
-/// Builds one `AuthoritySignature<Hash>` per authority appearing in the required signer prefix
-/// of `message.account_keys`, then applies any test mutations.
+/// Builds one `TestSignature` per signed authority appearing in the required signer prefix of
+/// `message.account_keys`, then applies any test mutations.
 fn build_signatures(
     message: &v1::Message,
-    authorities: &[Address],
+    authorities: &[Authority<'_>],
     mutations: Vec<SignaturesMutation>,
-) -> Vec<AuthoritySignature<Hash>> {
-    let mut signatures: Vec<AuthoritySignature<Hash>> = message
+) -> Vec<TestSignature> {
+    let mut signatures: Vec<TestSignature> = message
         .account_keys
         .iter()
         .take(usize::from(message.header.num_required_signatures))
         .enumerate()
-        .filter(|(_, key)| authorities.contains(key))
-        .map(|(index, key)| AuthoritySignature {
-            account_index: AccountIndex::try_from(index).unwrap(),
-            signature: mock_signature(key, message),
+        .filter_map(|(index, key)| {
+            let kp = authorities
+                .iter()
+                .find(|authority| authority.pubkey() == *key)
+                .and_then(Authority::keypair)?;
+            Some(TestSignature {
+                account_index: AccountIndex::try_from(index).unwrap(),
+                signature: ed25519_signature(kp, message),
+            })
         })
         .collect();
 
     for mutation in mutations {
-        mutation(&mut signatures);
+        mutation(message, &mut signatures);
     }
     signatures
 }
@@ -338,14 +386,14 @@ fn build_relay_signers(
 }
 
 /// Builds the Mollusk account list matching `ix.accounts`, pre-populating the primary
-/// programmatic signer, system program, `SlotHashes` sysvar, mock program, nonce account, and any
-/// test overrides.
+/// programmatic signer, system program, `SlotHashes` sysvar, program account, nonce account, and
+/// any test overrides.
 fn resolve_accounts(
     mollusk: &Mollusk,
     ix: &Instruction,
     programmatic_signer: Address,
     nonce_address: Address,
-    initial_nonce_account: &Account,
+    initial_nonce_account: Account,
     account_overrides: Vec<(Address, Account)>,
 ) -> Vec<(Address, Account)> {
     let mut accounts_by_address = BTreeMap::from([
@@ -353,10 +401,10 @@ fn resolve_accounts(
         mollusk_svm::program::keyed_account_for_system_program(),
         mollusk.sysvars.keyed_account_for_slot_hashes_sysvar(),
         (
-            MOCK_PROGRAM_ID,
-            mollusk_svm::program::create_program_account_loader_v3(&MOCK_PROGRAM_ID),
+            ID,
+            mollusk_svm::program::create_program_account_loader_v3(&ID),
         ),
-        (nonce_address, initial_nonce_account.clone()),
+        (nonce_address, initial_nonce_account),
     ]);
     accounts_by_address.extend(account_overrides);
 

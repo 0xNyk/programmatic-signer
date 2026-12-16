@@ -1,12 +1,15 @@
 use {
-    crate::helpers::common::{MOCK_PROGRAM_ID, init_mollusk, initialize_nonce_account_at},
+    crate::helpers::common::{init_mollusk, initialize_nonce_account_at},
     mollusk_svm::{
         Mollusk,
         result::{Check, InstructionResult},
     },
     solana_account::Account,
     solana_address::Address,
-    spl_programmatic_signer_core::instruction::{close_nonce, withdraw_nonce},
+    spl_programmatic_signer_interface::{
+        ID,
+        instruction::{close_nonce, withdraw_nonce},
+    },
 };
 
 enum Destination {
@@ -156,15 +159,10 @@ impl<'a> WithdrawBuilder<'a> {
             Destination::Authority => authority,
         };
         let mut instruction = if self.close {
-            close_nonce(
-                &MOCK_PROGRAM_ID,
-                &authority,
-                &nonce_address,
-                &destination_address,
-            )
+            close_nonce(&ID, &authority, &nonce_address, &destination_address)
         } else {
             withdraw_nonce(
-                &MOCK_PROGRAM_ID,
+                &ID,
                 &authority,
                 &nonce_address,
                 &destination_address,

@@ -9,7 +9,7 @@ use {
     solana_address::Address,
     solana_program_error::ProgramError,
     solana_rent::Rent,
-    spl_programmatic_signer_core::{error::Error, state::Nonce},
+    spl_programmatic_signer_interface::{error::Error, state::Nonce},
     test_case::test_case,
 };
 
@@ -57,6 +57,21 @@ fn uninitialized_withdraw_rejects_authority_other_than_nonce_account(len: usize)
         .execute();
 }
 
+#[test_case(Nonce::LEN, 2; "other tag same length")]
+#[test_case(1312, 2; "other tag larger account")]
+#[test_case(Nonce::LEN + 1, Nonce::DISCRIMINATOR; "nonce tag wrong size")]
+fn withdraw_rejects_nonzero_discriminator_even_with_self_signature(len: usize, tag: u8) {
+    let mut data = vec![0; len];
+    data[0] = tag;
+    let (nonce_address, nonce_account) = NonceAccountBuilder::new().data(data).build();
+    WithdrawBuilder::default()
+        .nonce_account((nonce_address, nonce_account))
+        .withdraw_authority(nonce_address)
+        .withdraw_all()
+        .check(Check::err(Error::InvalidNonceAccount.into()))
+        .execute();
+}
+
 #[test]
 fn uninitialized_withdraw_requires_nonce_account_signature() {
     let (nonce_address, nonce_account) = NonceAccountBuilder::new().build();
@@ -82,12 +97,14 @@ fn initialized_withdraw_rejects_nonce_account_signature() {
         .execute();
 }
 
-#[test_case(Nonce::LEN; "zeroed")]
-#[test_case(Nonce::LEN - 1; "too short")]
-#[test_case(Nonce::LEN + 1; "too long")]
-#[test_case(0; "empty")]
-fn uninitialized_full_withdraw_closes_account_in_same_slot(len: usize) {
-    let (nonce_address, nonce_account) = NonceAccountBuilder::new().data(vec![0; len]).build();
+#[test_case(vec![0; Nonce::LEN]; "zeroed")]
+#[test_case(vec![0; Nonce::LEN - 1]; "too short")]
+#[test_case(vec![0; Nonce::LEN + 1]; "too long")]
+#[test_case(vec![]; "empty")]
+#[test_case({ let mut d = vec![0; Nonce::LEN]; d[Nonce::LEN - 1] = 1; d }; "zero tag with nonzero tail")]
+#[test_case(vec![0; 1024 * 1024]; "large 1 MiB")]
+fn uninitialized_full_withdraw_closes_account_in_same_slot(data: Vec<u8>) {
+    let (nonce_address, nonce_account) = NonceAccountBuilder::new().data(data).build();
     let balance = nonce_account.lamports;
     let destination = Address::new_unique();
     WithdrawBuilder::default()
@@ -199,7 +216,7 @@ fn advanced_nonce_does_not_bypass_same_slot_close_guard() {
     mollusk.sysvars.clock.slot = 42;
     let (nonce_address, mut nonce_account) = initialize_nonce_account(&mollusk, &authority);
     // Simulate an advance in the initialization slot: only the stored nonce value changes
-    nonce_account.data[..32].fill(7);
+    Nonce::view_mut(&mut nonce_account.data).unwrap().nonce = [7; 32].into();
     WithdrawBuilder::default()
         .nonce_account((nonce_address, nonce_account))
         .withdrawal_slot(42)
