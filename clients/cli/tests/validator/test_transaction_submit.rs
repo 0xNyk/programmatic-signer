@@ -18,7 +18,7 @@ use {
     solana_transaction::Transaction,
     solana_transaction_status::UiTransactionEncoding,
     spl_programmatic_signer_cli::NonceCreateOutput,
-    spl_programmatic_signer_core::state::Nonce,
+    spl_programmatic_signer_interface::state::Nonce,
     std::{
         collections::{BTreeMap, BTreeSet},
         process::Output,
