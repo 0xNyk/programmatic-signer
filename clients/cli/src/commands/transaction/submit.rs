@@ -8,7 +8,10 @@ use {
             signer_index, try_partial_sign, unsigned_transaction, with_simulated_limits,
         },
     },
-    crate::{cli::keypair_source_parser, client::Client, output::OutputFormat},
+    crate::{
+        cli::keypair_source_parser, client::Client, commands::ed25519_programmatic_signer,
+        output::OutputFormat,
+    },
     anyhow::{Context, Result, bail, ensure},
     clap::Args,
     serde::Serialize,
@@ -19,10 +22,10 @@ use {
     solana_message::{VersionedMessage, v1},
     solana_signature::Signature,
     solana_signer::Signer,
-    spl_ed25519_programmatic_signer_interface::instruction::{
-        AccountIndex, AuthoritySignature, is_allowed_self_instruction,
+    spl_programmatic_signer_interface::{
+        instruction::{AccountIndex, AuthoritySignature},
+        message::{ValidatedExecutionMessage, validate_execution_message},
     },
-    spl_programmatic_signer_core::{instruction::Instruction, pda::ProgrammaticSigner},
     std::{
         collections::{BTreeMap, BTreeSet},
         fmt,
@@ -324,12 +327,13 @@ pub(super) async fn run(
         .iter()
         .enumerate()
         .filter_map(|(index, address)| {
-            authority_signatures
-                .get(address)
-                .map(|&signature| AuthoritySignature {
-                    account_index: AccountIndex::try_from(index).unwrap(),
-                    signature,
-                })
+            authority_signatures.get(address).map(|signature| {
+                AuthoritySignature::new(
+                    AccountIndex::try_from(index).unwrap(),
+                    0,
+                    signature.as_array(),
+                )
+            })
         })
         .collect();
 
@@ -623,48 +627,11 @@ struct ExecuteAccounts {
 
 impl ExecuteAccounts {
     fn try_new(message: &v1::Message) -> Result<Self> {
-        let [consume_ix, payload_ixs @ ..] = message.instructions.as_slice() else {
-            bail!("expected ConsumeNonce as the first instruction in the execution message");
-        };
-        ensure!(
-            message
-                .account_keys
-                .get(usize::from(consume_ix.program_id_index))
-                == Some(&spl_ed25519_programmatic_signer_interface::id())
-                && matches!(
-                    Instruction::<()>::try_from_bytes(&consume_ix.data),
-                    Ok(Instruction::ConsumeNonce)
-                ),
-            "expected ConsumeNonce as the first instruction in the execution message"
-        );
-        let [nonce_authority_idx, nonce_account_idx] = consume_ix.accounts.as_slice() else {
-            bail!("expected nonce authority and nonce account in ConsumeNonce instruction");
-        };
-        let nonce_authority_index = usize::from(*nonce_authority_idx);
-        let nonce_account_index = usize::from(*nonce_account_idx);
-        ensure!(
-            message.is_signer(nonce_authority_index),
-            "ConsumeNonce nonce authority must be a signer"
-        );
-        ensure!(
-            message.is_maybe_writable_with_reserved_addresses(
-                nonce_account_index,
-                None::<&BTreeSet<_>>,
-            ),
-            "ConsumeNonce nonce account must be writable"
-        );
-        for ix in payload_ixs {
-            if message.account_keys[usize::from(ix.program_id_index)]
-                == spl_ed25519_programmatic_signer_interface::id()
-                && !is_allowed_self_instruction(&ix.data)
-            {
-                bail!(
-                    "execution message invokes a disallowed or invalid instruction on the \
-                     programmatic signer program (only nonce initialization, withdrawal, and \
-                     close are allowed)"
-                );
-            }
-        }
+        let ValidatedExecutionMessage {
+            nonce_authority_index,
+            nonce_account_index,
+        } = validate_execution_message(&spl_programmatic_signer_interface::id(), message)?;
+        let payload_ixs = &message.instructions[1..];
 
         let required_signers =
             &message.account_keys[..usize::from(message.header.num_required_signatures)];
@@ -676,10 +643,7 @@ impl ExecuteAccounts {
             if !signer.is_on_curve() {
                 continue;
             }
-            let pda = ProgrammaticSigner::derive_address(
-                &spl_ed25519_programmatic_signer_interface::id(),
-                &signer,
-            );
+            let pda = ed25519_programmatic_signer(&signer);
             if required_set.contains(&pda) {
                 promoted_pdas.insert(pda);
                 pda_authorities.insert(signer);
