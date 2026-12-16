@@ -9,10 +9,8 @@ use {
         instruction::{AccountIndex, AuthoritySignature, Instruction, consume_nonce},
         message::execution_message,
         pda::ProgrammaticSigner,
-        schemes::{
-            Scheme,
-            ed25519::{sign_and_execute, sign_execution_message},
-        },
+        schemes::ed25519::{sign_and_execute, sign_execution_message},
+        verifier::ED25519_VERIFIER_ID,
     },
 };
 
@@ -23,7 +21,7 @@ fn sample_message(
 ) -> v1::Message {
     let authority_pubkeys = authorities.iter().map(|kp| kp.pubkey()).collect::<Vec<_>>();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(program_id, Scheme::Ed25519, &authority_pubkeys[0]);
+        ProgrammaticSigner::derive_address(program_id, &ED25519_VERIFIER_ID, &authority_pubkeys[0]);
     execution_message(
         program_id,
         nonce_account,
@@ -60,7 +58,8 @@ fn rejects_invalid_execution_message() {
 
     // Disallowed self-invocation in payload is rejected before signing
     let nonce_account = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, Scheme::Ed25519, &authority.pubkey());
+    let pda =
+        ProgrammaticSigner::derive_address(&program_id, &ED25519_VERIFIER_ID, &authority.pubkey());
     let with_nested_consume = execution_message(
         &program_id,
         &nonce_account,

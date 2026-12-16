@@ -18,7 +18,8 @@ use {
         instruction::{AccountIndex, AuthoritySignature, execute},
         message::execution_message,
         pda::ProgrammaticSigner,
-        schemes::{Scheme, ed25519},
+        schemes::ed25519,
+        verifier::ED25519_VERIFIER_ID,
     },
     std::collections::BTreeMap,
 };
@@ -264,7 +265,7 @@ impl<'a> ExecuteBuilder<'a> {
             .map(Authority::pubkey)
             .collect::<Vec<_>>();
         let programmatic_signer =
-            ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority_pubkeys[0]);
+            ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority_pubkeys[0]);
         let nonce_authority = nonce_authority.unwrap_or(programmatic_signer);
         let (nonce_address, initial_nonce_account) =
             nonce_account.unwrap_or_else(|| initialize_nonce_account(&mollusk, &nonce_authority));

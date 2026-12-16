@@ -1,5 +1,5 @@
 use {
-    crate::schemes::verify_signature,
+    crate::schemes::{verifier_id, verify_signature},
     alloc::{collections::BTreeSet, vec::Vec},
     pinocchio::{
         AccountView, Address, ProgramResult,
@@ -15,7 +15,6 @@ use {
         instruction::{AccountIndex, AuthoritySignature},
         message::validate_execution_message,
         pda::ProgrammaticSigner,
-        schemes::Scheme,
         state::Nonce,
     },
 };
@@ -29,7 +28,7 @@ enum VerifiedSigner {
     /// Programmatic signer backed by its authority's message signature.
     Programmatic {
         authority_index: AccountIndex,
-        scheme: Scheme,
+        verifier: Address,
         bump: u8,
     },
 }
@@ -57,12 +56,12 @@ impl VerifiedSigners {
             .filter_map(|(account_index, signer)| match signer {
                 VerifiedSigner::Programmatic {
                     authority_index,
-                    scheme,
+                    verifier,
                     bump,
                 } => Some((
                     AccountIndex::try_from(account_index).ok()?,
                     ProgrammaticSigner::signer_seeds(
-                        *scheme,
+                        verifier,
                         accounts[usize::from(*authority_index)].address(),
                         bump,
                     )
@@ -196,9 +195,9 @@ fn verify_signers(
         }
 
         // Only message signatures allow the program to sign for a programmatic signer
-        let scheme = sig.signature.scheme();
+        let verifier = *verifier_id(sig.signature.scheme());
         let (programmatic_address, bump) =
-            ProgrammaticSigner::derive_address_and_bump(program_id, scheme, account.address());
+            ProgrammaticSigner::derive_address_and_bump(program_id, &verifier, account.address());
         if let Some((_, entry)) =
             signer_accounts
                 .iter()
@@ -209,7 +208,7 @@ fn verify_signers(
         {
             *entry = Some(VerifiedSigner::Programmatic {
                 authority_index: sig.account_index,
-                scheme,
+                verifier,
                 bump,
             });
         }

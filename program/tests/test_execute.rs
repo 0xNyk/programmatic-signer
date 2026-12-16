@@ -31,8 +31,9 @@ use {
         instruction::{Instruction, close_nonce, consume_nonce, initialize_nonce, withdraw_nonce},
         message::{cancellation_message, execution_message},
         pda::ProgrammaticSigner,
-        schemes::{Scheme, ed25519},
+        schemes::ed25519,
         state::Nonce,
+        verifier::ED25519_VERIFIER_ID,
     },
     test_case::test_case,
 };
@@ -162,7 +163,7 @@ fn rejects_invalid_consume_nonce_instruction(mutate: fn(&mut v1::Message)) {
     let inner_authority = Keypair::new();
     let inner_signer = ProgrammaticSigner::derive_address(
         &ID,
-        Scheme::Ed25519,
+        &ED25519_VERIFIER_ID,
         &inner_authority.pubkey(),
     );
     let inner_msg = execution_message(
@@ -183,7 +184,7 @@ fn rejects_disallowed_self_invocation_in_payload(
 ) {
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let other_nonce = Address::new_unique();
 
     ExecuteBuilder::default()
@@ -197,7 +198,7 @@ fn rejects_disallowed_self_invocation_in_payload(
 fn rejects_disallowed_self_invocation_after_valid_instruction() {
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let recipient = Address::new_unique();
     let other_nonce = Address::new_unique();
 
@@ -215,7 +216,7 @@ fn rejects_disallowed_self_invocation_after_valid_instruction() {
 fn rejects_nonce_account_owned_by_another_program() {
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let mollusk = init_mollusk();
     let slot_hash = mollusk.sysvars.slot_hashes[0].hash;
     let (nonce_addr, nonce_acct) = NonceAccountBuilder::new()
@@ -348,8 +349,9 @@ fn propagates_ed25519_verification_errors() {
 
     let alice = Keypair::new();
     let bob = Keypair::new();
-    let alice_signer = ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &alice.pubkey());
-    let bob_signer = ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &bob.pubkey());
+    let alice_signer =
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &alice.pubkey());
+    let bob_signer = ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &bob.pubkey());
     let recipient = Address::new_unique();
     let two_authority_transfer = || {
         ExecuteBuilder::default()
@@ -442,7 +444,7 @@ fn rejects_relay_signer_without_outer_signature() {
     // Payload relay signer listed in `relay_signers` without signing the outer tx
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let new_account = Address::new_unique();
     ExecuteBuilder::default()
         .authority(&authority)
@@ -495,7 +497,7 @@ fn rejects_relay_signer_without_outer_signature() {
 fn rejects_missing_relay_signer() {
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let new_account = Address::new_unique();
 
     ExecuteBuilder::default()
@@ -527,7 +529,7 @@ fn rejects_relay_signer_backing_programmatic_signer_without_message_signature() 
 fn rejects_cross_authority_programmatic_signer_spoofing() {
     let alice = Keypair::new();
     let bob = Keypair::new();
-    let bob_signer = ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &bob.pubkey());
+    let bob_signer = ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &bob.pubkey());
     let recipient = Address::new_unique();
 
     // Alice signs the message, but payload tries to spend Bob's programmatic signer
@@ -541,20 +543,20 @@ fn rejects_cross_authority_programmatic_signer_spoofing() {
 
 #[test_case(
     |authority| Address::derive_program_address(
-        &[ProgrammaticSigner::SEED_PREFIX, &[1], authority.as_ref()],
+        &[ProgrammaticSigner::SEED_PREFIX, Address::new_unique().as_ref(), authority.as_ref()],
         &ID,
     ).unwrap().0;
-    "other scheme byte"
+    "other verifier"
 )]
 #[test_case(
     |authority| Address::derive_program_address(
         &[ProgrammaticSigner::SEED_PREFIX, authority.as_ref()],
         &ID,
     ).unwrap().0;
-    "missing scheme seed"
+    "missing verifier seed"
 )]
-fn rejects_non_ed25519_pda_derivation(derive_pda: fn(&Address) -> Address) {
-    // An Ed25519 authority signature only promotes the Ed25519-namespaced 3-seed PDA.
+fn rejects_pda_derived_without_ed25519_verifier(derive_pda: fn(&Address) -> Address) {
+    // An Ed25519 authority signature only promotes the PDA derived under the Ed25519 verifier.
     let authority = Keypair::new();
     let other_pda = derive_pda(&authority.pubkey());
 
@@ -572,7 +574,7 @@ fn rejects_missing_cosigner_message_signature() {
     let authority = Keypair::new();
     let cosigner = Address::new_unique();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let recipient = Address::new_unique();
 
     ExecuteBuilder::default()
@@ -602,7 +604,7 @@ fn rejects_message_only_nonce_authority() {
 fn rejects_readonly_nonce_account_on_outer_instruction() {
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let mollusk = init_mollusk();
     let (nonce_addr, nonce_acct) = initialize_nonce_account(&mollusk, &programmatic_signer);
 
@@ -696,7 +698,7 @@ fn rejects_message_only_authority_as_payload_cpi_signer() {
 fn rolls_back_nonce_when_payload_instruction_fails() {
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let recipient = Address::new_unique();
     let full_balance = funded_account().lamports;
 
@@ -723,7 +725,7 @@ fn rejects_self_cpi_reinitializing_active_nonce_account() {
     let mollusk = init_mollusk();
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let (nonce_addr, nonce_acct) = initialize_nonce_account(&mollusk, &programmatic_signer);
 
     ExecuteBuilder::default()
@@ -759,7 +761,7 @@ fn cancels_programmatic_signer_nonce_with_salted_cancellation_message() {
     let mollusk = init_mollusk();
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let (nonce_addr, nonce_acct) = initialize_nonce_account(&mollusk, &programmatic_signer);
     let initial_nonce = decode_state(&nonce_acct).nonce;
 
@@ -786,8 +788,9 @@ fn cancels_programmatic_signer_nonce_with_salted_cancellation_message() {
 fn executes_multi_authority_transfers_atomically() {
     let alice = Keypair::new();
     let bob = Keypair::new();
-    let alice_signer = ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &alice.pubkey());
-    let bob_signer = ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &bob.pubkey());
+    let alice_signer =
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &alice.pubkey());
+    let bob_signer = ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &bob.pubkey());
     let recipient = Address::new_unique();
 
     let result = ExecuteBuilder::default()
@@ -810,8 +813,9 @@ fn executes_multi_authority_transfers_via_sign_and_execute() {
     let mollusk = init_mollusk();
     let alice = Keypair::new();
     let bob = Keypair::new();
-    let alice_signer = ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &alice.pubkey());
-    let bob_signer = ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &bob.pubkey());
+    let alice_signer =
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &alice.pubkey());
+    let bob_signer = ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &bob.pubkey());
     let recipient = Address::new_unique();
     let (nonce_address, nonce_account) = initialize_nonce_account(&mollusk, &alice_signer);
     let expected_nonce = decode_state(&nonce_account).nonce;
@@ -855,8 +859,9 @@ fn executes_multi_authority_transfers_via_sign_and_execute() {
 fn executes_single_cpi_with_multiple_programmatic_signers() {
     let alice = Keypair::new();
     let bob = Keypair::new();
-    let alice_signer = ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &alice.pubkey());
-    let bob_signer = ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &bob.pubkey());
+    let alice_signer =
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &alice.pubkey());
+    let bob_signer = ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &bob.pubkey());
     let rent = Rent::default().minimum_balance(64);
 
     // Single CPI requiring both programmatic signers as PDA signers, with reversed signature order
@@ -882,7 +887,8 @@ fn executes_with_max_required_signers() {
 
     let mut builder = ExecuteBuilder::default();
     for authority in &authorities {
-        let pda = ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        let pda =
+            ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
         builder = builder
             .authority(authority)
             .funded_account(pda)
@@ -901,7 +907,7 @@ fn executes_with_max_required_signers() {
 fn verifies_authority_as_both_programmatic_and_relay_signer() {
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let recipient = Address::new_unique();
 
     let result = ExecuteBuilder::default()
@@ -923,7 +929,7 @@ fn allows_message_cosigner_before_programmatic_authority() {
     let cosigner = Keypair::new();
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let recipient = Address::new_unique();
 
     // Cosigner appears first without a programmatic signer, proving `verify_signers` continues
@@ -943,7 +949,7 @@ fn allows_message_cosigner_before_programmatic_authority() {
 fn forwards_relay_signer_for_create_account_with_fresh_keypair() {
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let new_account = Address::new_unique();
 
     let result = ExecuteBuilder::default()
@@ -968,8 +974,9 @@ fn forwards_relay_signer_for_create_account_with_fresh_keypair() {
 fn allows_multiple_writable_authorities_as_payload_recipients() {
     let alice = Keypair::new();
     let bob = Keypair::new();
-    let alice_signer = ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &alice.pubkey());
-    let bob_signer = ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &bob.pubkey());
+    let alice_signer =
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &alice.pubkey());
+    let bob_signer = ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &bob.pubkey());
 
     let result = ExecuteBuilder::default()
         .authority(&alice)
@@ -989,7 +996,7 @@ fn allows_multiple_writable_authorities_as_payload_recipients() {
 fn accepts_duplicate_instruction_account_indices() {
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
 
     let result = ExecuteBuilder::default()
         .authority(&authority)
@@ -1010,7 +1017,7 @@ fn accepts_duplicate_instruction_account_indices() {
 fn accepts_eoa_nonce_authority_absent_from_payload_and_as_payload_nonsigner() {
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let eoa_nonce_authority = Address::new_unique();
     let recipient = Address::new_unique();
 
@@ -1042,7 +1049,7 @@ fn accepts_eoa_nonce_authority_absent_from_payload_and_as_payload_nonsigner() {
 fn allows_self_cpi_to_initialize_other_nonce_account() {
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let (fresh_addr, fresh_acct) = NonceAccountBuilder::new()
         .key(Address::new_unique())
         .build();
@@ -1061,7 +1068,7 @@ fn allows_self_cpi_withdraw_and_close_on_active_nonce_account() {
     let mollusk = init_mollusk();
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let destination = Address::new_unique();
 
     let (nonce_addr, mut nonce_acct) = initialize_nonce_account(&mollusk, &programmatic_signer);
@@ -1135,7 +1142,7 @@ fn allows_self_cpi_withdraw_and_close_on_active_nonce_account() {
 fn executes_create_account_then_initialize_nonce_in_same_batch() {
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let fresh_addr = Address::new_unique();
     let rent = Rent::default().minimum_balance(Nonce::LEN);
 
@@ -1163,7 +1170,7 @@ fn executes_create_account_then_initialize_nonce_in_same_batch() {
 fn executes_wide_multi_instruction_batch_within_default_heap() {
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let recipient = Address::new_unique();
     let filler = Address::new_unique();
 
@@ -1187,7 +1194,7 @@ fn executes_presigned_chain_and_cancellation_invalidates_successor() {
     let mollusk = init_mollusk();
     let authority = Keypair::new();
     let programmatic_signer =
-        ProgrammaticSigner::derive_address(&ID, Scheme::Ed25519, &authority.pubkey());
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
     let eoa_nonce_authority = Address::new_unique();
     let recipient_1 = Address::new_unique();
     let recipient_2 = Address::new_unique();
