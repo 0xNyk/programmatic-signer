@@ -4,7 +4,6 @@ extern crate alloc;
 
 pub mod error;
 pub mod instruction;
-#[cfg(feature = "client")]
 pub mod message;
 pub mod pda;
 pub mod schemes;

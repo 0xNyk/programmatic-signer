@@ -6,9 +6,13 @@ use {
     solana_system_interface::instruction::transfer,
     spl_programmatic_signer_interface::{
         instruction::{
-            AuthoritySignature, Instruction as ProgramInstruction, consume_nonce, execute,
+            AuthoritySignature, Instruction as ProgramInstruction, close_nonce, consume_nonce,
+            execute, initialize_nonce, withdraw_nonce,
         },
-        message::{ExecutionMessageError, cancellation_message, execution_message},
+        message::{
+            ExecutionMessageError, ExecutionMessageValidationError, ValidatedExecutionMessage,
+            cancellation_message, execution_message, validate_execution_message,
+        },
         pda::ProgrammaticSigner,
         schemes::ed25519::VERIFIER_ID,
     },
@@ -123,6 +127,19 @@ fn keeps_readonly_nonce_authority_when_another_signer_is_writable() {
     assert!(message.is_signer(nonce_auth_idx));
     assert!(
         !message.is_maybe_writable_with_reserved_addresses(nonce_auth_idx, None::<&BTreeSet<_>>)
+    );
+    let nonce_account_idx = message
+        .account_keys
+        .iter()
+        .position(|key| *key == nonce_account)
+        .unwrap();
+    assert_ne!(nonce_auth_idx, 0);
+    assert_eq!(
+        validate_execution_message(&program_id, &message),
+        Ok(ValidatedExecutionMessage {
+            nonce_authority_index: nonce_auth_idx,
+            nonce_account_index: nonce_account_idx,
+        })
     );
 }
 
@@ -679,5 +696,149 @@ fn cancellation_message_includes_readonly_salt_and_changes_serialized_bytes() {
         Err(ExecutionMessageError::Invalid(
             MessageError::DuplicateAddresses
         )),
+    );
+}
+
+fn sample_execution_message(
+    program_id: &Address,
+    nonce_account: &Address,
+    pda: &Address,
+    authority: &Address,
+    payload: &[Instruction],
+) -> v1::Message {
+    execution_message(
+        program_id,
+        nonce_account,
+        pda,
+        Hash::new_from_array([3; 32]),
+        payload,
+        &[*authority],
+    )
+    .unwrap()
+}
+
+#[test]
+fn validates_valid_execution_message_and_allowed_self_invocations() {
+    let program_id = Address::new_unique();
+    let authority = Address::new_unique();
+    let pda = ProgrammaticSigner::derive_address(&program_id, &VERIFIER_ID, &authority);
+    let nonce_account = Address::new_unique();
+    let other_nonce = Address::new_unique();
+    let destination = Address::new_unique();
+
+    let base = sample_execution_message(&program_id, &nonce_account, &pda, &authority, &[]);
+    assert_eq!(
+        validate_execution_message(&program_id, &base),
+        Ok(ValidatedExecutionMessage {
+            nonce_authority_index: 0,
+            nonce_account_index: 2,
+        })
+    );
+
+    for allowed_ix in [
+        initialize_nonce(&program_id, &other_nonce, &pda),
+        withdraw_nonce(&program_id, &pda, &nonce_account, &destination, 1),
+        close_nonce(&program_id, &pda, &nonce_account, &destination),
+    ] {
+        let message =
+            sample_execution_message(&program_id, &nonce_account, &pda, &authority, &[allowed_ix]);
+        assert!(validate_execution_message(&program_id, &message).is_ok());
+    }
+}
+
+#[test_case(
+    |m| m.header.num_required_signatures = 99,
+    ExecutionMessageValidationError::Invalid(MessageError::TooManySignatures);
+    "invalid v1 header"
+)]
+#[test_case(
+    |m| m.config.priority_fee = Some(1_000),
+    ExecutionMessageValidationError::NonDefaultConfig;
+    "non-default config"
+)]
+#[test_case(
+    |m| m.instructions.clear(),
+    ExecutionMessageValidationError::InvalidConsumeNonceInstruction;
+    "missing instructions"
+)]
+#[test_case(
+    |m| m.instructions[0].program_id_index = 2,
+    ExecutionMessageValidationError::InvalidConsumeNonceInstruction;
+    "wrong consume nonce program"
+)]
+#[test_case(
+    |m| m.instructions[0].data = vec![99],
+    ExecutionMessageValidationError::InvalidConsumeNonceInstruction;
+    "wrong consume nonce data"
+)]
+#[test_case(
+    |m| m.instructions[0].accounts = vec![0],
+    ExecutionMessageValidationError::InvalidConsumeNonceAccounts;
+    "too few consume nonce accounts"
+)]
+#[test_case(
+    |m| m.instructions[0].accounts = vec![0, 2, 1],
+    ExecutionMessageValidationError::InvalidConsumeNonceAccounts;
+    "too many consume nonce accounts"
+)]
+#[test_case(
+    |m| m.instructions[0].accounts[0] = 2,
+    ExecutionMessageValidationError::ConsumeNonceAuthorityNotSigner;
+    "non-signer consume nonce authority"
+)]
+#[test_case(
+    |m| m.instructions[0].accounts[1] = 1,
+    ExecutionMessageValidationError::ConsumeNonceAccountNotWritable;
+    "readonly consume nonce account"
+)]
+fn rejects_invalid_execution_message(
+    mutate: fn(&mut v1::Message),
+    expected: ExecutionMessageValidationError,
+) {
+    let program_id = Address::new_unique();
+    let authority = Address::new_unique();
+    let pda = ProgrammaticSigner::derive_address(&program_id, &VERIFIER_ID, &authority);
+    let nonce_account = Address::new_unique();
+
+    let mut message = sample_execution_message(&program_id, &nonce_account, &pda, &authority, &[]);
+    mutate(&mut message);
+    assert_eq!(
+        validate_execution_message(&program_id, &message),
+        Err(expected)
+    );
+}
+
+#[test_case(consume_nonce; "nested consume nonce")]
+#[test_case(
+    |program_id, _pda, other_nonce| {
+        let inner_authority = Address::new_unique();
+        let inner_pda =
+            ProgrammaticSigner::derive_address(program_id, &VERIFIER_ID, &inner_authority);
+        let inner_msg =
+            sample_execution_message(program_id, other_nonce, &inner_pda, &inner_authority, &[]);
+        execute(program_id, vec![], vec![], &[], &inner_msg)
+    };
+    "nested execute"
+)]
+fn rejects_disallowed_self_invocation_in_execution_message(
+    build_ix: fn(&Address, &Address, &Address) -> Instruction,
+) {
+    let program_id = Address::new_unique();
+    let authority = Address::new_unique();
+    let pda = ProgrammaticSigner::derive_address(&program_id, &VERIFIER_ID, &authority);
+    let nonce_account = Address::new_unique();
+    let other_nonce = Address::new_unique();
+
+    let disallowed_ix = build_ix(&program_id, &pda, &other_nonce);
+    let message = sample_execution_message(
+        &program_id,
+        &nonce_account,
+        &pda,
+        &authority,
+        &[disallowed_ix],
+    );
+    assert_eq!(
+        validate_execution_message(&program_id, &message),
+        Err(ExecutionMessageValidationError::DisallowedSelfInvocation)
     );
 }

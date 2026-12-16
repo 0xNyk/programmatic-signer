@@ -1,7 +1,10 @@
 use solana_address::address;
 #[cfg(feature = "client")]
 use {
-    crate::instruction::{AccountIndex, AuthoritySignature, Instruction, execute},
+    crate::{
+        instruction::{AccountIndex, AuthoritySignature, execute},
+        message::validate_execution_message,
+    },
     alloc::{string::ToString, vec::Vec},
     solana_address::Address,
     solana_instruction::Instruction as SolanaInstruction,
@@ -28,7 +31,8 @@ pub fn sign_execution_message<S: Signers + ?Sized>(
     message: &v1::Message,
     signers: &S,
 ) -> Result<Vec<(AccountIndex, Signature)>, SignerError> {
-    validate_execution_message(program_id, message)?;
+    validate_execution_message(program_id, message)
+        .map_err(|err| SignerError::InvalidInput(err.to_string()))?;
 
     let required = message.header.num_required_signatures;
     let expected_keys = &message.account_keys[..usize::from(required)];
@@ -89,46 +93,4 @@ pub fn sign_and_execute<S: Signers + ?Sized>(
         &[VERIFIER_ID],
         message,
     ))
-}
-
-#[cfg(feature = "client")]
-fn validate_execution_message(
-    program_id: &Address,
-    message: &v1::Message,
-) -> Result<(), SignerError> {
-    message
-        .validate()
-        .map_err(|_| SignerError::InvalidInput("invalid execution message".to_string()))?;
-
-    // `Execute` strips `config` on the wire and reconstructs `TransactionConfig::default()` onchain
-    if message.config != v1::TransactionConfig::default() {
-        return Err(SignerError::InvalidInput(
-            "execution message must not set transaction config".to_string(),
-        ));
-    }
-
-    // Require the non-callable `ConsumeNonce` marker so this helper cannot sign a regular v1 tx
-    let [consume_ix, ..] = message.instructions.as_slice() else {
-        return Err(SignerError::InvalidInput(
-            "execution message must start with ConsumeNonce".to_string(),
-        ));
-    };
-
-    let is_valid_consume = consume_ix.accounts.len() == 2
-        && message
-            .account_keys
-            .get(usize::from(consume_ix.program_id_index))
-            == Some(program_id)
-        && matches!(
-            Instruction::try_from_bytes(&consume_ix.data),
-            Ok(Instruction::ConsumeNonce)
-        );
-
-    if !is_valid_consume {
-        return Err(SignerError::InvalidInput(
-            "execution message must start with ConsumeNonce".to_string(),
-        ));
-    }
-
-    Ok(())
 }
