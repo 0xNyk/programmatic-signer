@@ -4,10 +4,17 @@ use {
     solana_instruction::{AccountMeta, Instruction},
     solana_message::v1::{self, MessageError},
     solana_system_interface::instruction::transfer,
-    spl_programmatic_signer_core::{
-        instruction::{AuthoritySignature, Instruction as CoreInstruction, consume_nonce, execute},
-        message::{ExecutionMessageError, cancellation_message, execution_message},
+    spl_programmatic_signer_interface::{
+        instruction::{
+            AuthoritySignature, Instruction as ProgramInstruction, close_nonce, consume_nonce,
+            execute, initialize_nonce, withdraw_nonce,
+        },
+        message::{
+            ExecutionMessageError, ExecutionMessageValidationError, ValidatedExecutionMessage,
+            cancellation_message, execution_message, validate_execution_message,
+        },
         pda::ProgrammaticSigner,
+        schemes::Scheme,
     },
     std::collections::BTreeSet,
     test_case::test_case,
@@ -21,7 +28,7 @@ fn unique_addresses(count: usize) -> Vec<Address> {
 fn builds_transfer_message_with_pda_at_index_zero_and_cold_key_readonly() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, Scheme::Ed25519, &authority);
     let nonce_account = Address::new_unique();
     let recipient = Address::new_unique();
     let expected_nonce = Hash::new_from_array([7; 32]);
@@ -68,7 +75,7 @@ fn builds_transfer_message_with_pda_at_index_zero_and_cold_key_readonly() {
 fn supports_empty_payload_for_pda_nonce_cancellation() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, Scheme::Ed25519, &authority);
     let nonce_account = Address::new_unique();
     let expected_nonce = Hash::new_from_array([9; 32]);
 
@@ -93,7 +100,7 @@ fn supports_empty_payload_for_pda_nonce_cancellation() {
 fn keeps_readonly_nonce_authority_when_another_signer_is_writable() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, Scheme::Ed25519, &authority);
     let nonce_account = Address::new_unique();
     let eoa_nonce_authority = Address::new_unique();
     let recipient = Address::new_unique();
@@ -121,13 +128,26 @@ fn keeps_readonly_nonce_authority_when_another_signer_is_writable() {
     assert!(
         !message.is_maybe_writable_with_reserved_addresses(nonce_auth_idx, None::<&BTreeSet<_>>)
     );
+    let nonce_account_idx = message
+        .account_keys
+        .iter()
+        .position(|key| *key == nonce_account)
+        .unwrap();
+    assert_ne!(nonce_auth_idx, 0);
+    assert_eq!(
+        validate_execution_message(&program_id, &message),
+        Ok(ValidatedExecutionMessage {
+            nonce_authority_index: nonce_auth_idx,
+            nonce_account_index: nonce_account_idx,
+        })
+    );
 }
 
 #[test]
 fn avoids_invoked_program_at_index_zero() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, Scheme::Ed25519, &authority);
     let nonce_account = Address::new_unique();
     let target_program = Address::new_unique();
 
@@ -197,7 +217,7 @@ fn avoids_invoked_program_at_index_zero() {
 fn upgrades_unreferenced_authority_to_keep_payload_pda_readonly() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, Scheme::Ed25519, &authority);
     let nonce_account = Address::new_unique();
     let token_program = Address::new_unique();
     let source_ata = Address::new_unique();
@@ -232,12 +252,9 @@ fn upgrades_unreferenced_authority_to_keep_payload_pda_readonly() {
 
     // Outer `Execute` instruction skips write lock on `authority` at index 0 since no payload
     // instruction uses it
-    let outer_ix = execute::<u8>(
+    let outer_ix = execute(
         &program_id,
-        vec![AuthoritySignature {
-            account_index: 0,
-            signature: 1,
-        }],
+        vec![AuthoritySignature::ed25519(0, &[1u8; 64])],
         vec![],
         &message,
     );
@@ -253,7 +270,7 @@ fn upgrades_unreferenced_authority_to_keep_payload_pda_readonly() {
 fn rejects_all_readonly_signers_when_every_signer_is_in_payload() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, Scheme::Ed25519, &authority);
     let nonce_account = Address::new_unique();
     let target_program = Address::new_unique();
     let target_account = Address::new_unique();
@@ -307,7 +324,7 @@ fn rejects_all_readonly_signers_when_every_signer_is_in_payload() {
 fn deduplicates_accounts_and_merges_privileges_across_instructions() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, Scheme::Ed25519, &authority);
     let nonce_account = Address::new_unique();
     let target_program = Address::new_unique();
     let ro_then_rw = Address::new_unique();
@@ -533,7 +550,7 @@ fn rejects_too_many_account_keys(excess: usize) {
 fn execute_builds_instruction_from_message_and_sets_relay_signers() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, Scheme::Ed25519, &authority);
     let nonce_account = Address::new_unique();
     let recipient = Address::new_unique();
     let expected_nonce = Hash::new_from_array([11; 32]);
@@ -550,10 +567,8 @@ fn execute_builds_instruction_from_message_and_sets_relay_signers() {
     .unwrap();
 
     // `pda` is at index 0, `authority` is at index 1 and also listed as a relay signer
-    let signatures = vec![AuthoritySignature {
-        account_index: 1,
-        signature: [42u8; 64],
-    }];
+    let raw_sig = [42u8; 64];
+    let signatures = vec![AuthoritySignature::ed25519(1, &raw_sig)];
     let relay_signers = vec![1];
     let outer_ix = execute(
         &program_id,
@@ -580,10 +595,10 @@ fn execute_builds_instruction_from_message_and_sets_relay_signers() {
     assert!(!meta(program_id).is_writable);
 
     // Wire data round-trips back to the exact signatures, relay signers, header, nonce, and instructions
-    let decoded = CoreInstruction::<[u8; 64]>::try_from_bytes(&outer_ix.data).unwrap();
+    let decoded = ProgramInstruction::try_from_bytes(&outer_ix.data).unwrap();
     assert_eq!(
         decoded,
-        CoreInstruction::Execute {
+        ProgramInstruction::Execute {
             signatures,
             relay_signers,
             header: message.header,
@@ -597,7 +612,7 @@ fn execute_builds_instruction_from_message_and_sets_relay_signers() {
 fn cancellation_message_includes_readonly_salt_and_changes_serialized_bytes() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, Scheme::Ed25519, &authority);
     let nonce_account = Address::new_unique();
     let expected_nonce = Hash::new_from_array([9; 32]);
     let salt_a = Hash::new_from_array([1; 32]);
@@ -673,5 +688,149 @@ fn cancellation_message_includes_readonly_salt_and_changes_serialized_bytes() {
         Err(ExecutionMessageError::Invalid(
             MessageError::DuplicateAddresses
         )),
+    );
+}
+
+fn sample_execution_message(
+    program_id: &Address,
+    nonce_account: &Address,
+    pda: &Address,
+    authority: &Address,
+    payload: &[Instruction],
+) -> v1::Message {
+    execution_message(
+        program_id,
+        nonce_account,
+        pda,
+        Hash::new_from_array([3; 32]),
+        payload,
+        &[*authority],
+    )
+    .unwrap()
+}
+
+#[test]
+fn validates_valid_execution_message_and_allowed_self_invocations() {
+    let program_id = Address::new_unique();
+    let authority = Address::new_unique();
+    let pda = ProgrammaticSigner::derive_address(&program_id, Scheme::Ed25519, &authority);
+    let nonce_account = Address::new_unique();
+    let other_nonce = Address::new_unique();
+    let destination = Address::new_unique();
+
+    let base = sample_execution_message(&program_id, &nonce_account, &pda, &authority, &[]);
+    assert_eq!(
+        validate_execution_message(&program_id, &base),
+        Ok(ValidatedExecutionMessage {
+            nonce_authority_index: 0,
+            nonce_account_index: 2,
+        })
+    );
+
+    for allowed_ix in [
+        initialize_nonce(&program_id, &other_nonce, &pda),
+        withdraw_nonce(&program_id, &pda, &nonce_account, &destination, 1),
+        close_nonce(&program_id, &pda, &nonce_account, &destination),
+    ] {
+        let message =
+            sample_execution_message(&program_id, &nonce_account, &pda, &authority, &[allowed_ix]);
+        assert!(validate_execution_message(&program_id, &message).is_ok());
+    }
+}
+
+#[test_case(
+    |m| m.header.num_required_signatures = 99,
+    ExecutionMessageValidationError::Invalid(MessageError::TooManySignatures);
+    "invalid v1 header"
+)]
+#[test_case(
+    |m| m.config.priority_fee = Some(1_000),
+    ExecutionMessageValidationError::NonDefaultConfig;
+    "non-default config"
+)]
+#[test_case(
+    |m| m.instructions.clear(),
+    ExecutionMessageValidationError::InvalidConsumeNonceInstruction;
+    "missing instructions"
+)]
+#[test_case(
+    |m| m.instructions[0].program_id_index = 2,
+    ExecutionMessageValidationError::InvalidConsumeNonceInstruction;
+    "wrong consume nonce program"
+)]
+#[test_case(
+    |m| m.instructions[0].data = vec![99],
+    ExecutionMessageValidationError::InvalidConsumeNonceInstruction;
+    "wrong consume nonce data"
+)]
+#[test_case(
+    |m| m.instructions[0].accounts = vec![0],
+    ExecutionMessageValidationError::InvalidConsumeNonceAccounts;
+    "too few consume nonce accounts"
+)]
+#[test_case(
+    |m| m.instructions[0].accounts = vec![0, 2, 1],
+    ExecutionMessageValidationError::InvalidConsumeNonceAccounts;
+    "too many consume nonce accounts"
+)]
+#[test_case(
+    |m| m.instructions[0].accounts[0] = 2,
+    ExecutionMessageValidationError::ConsumeNonceAuthorityNotSigner;
+    "non-signer consume nonce authority"
+)]
+#[test_case(
+    |m| m.instructions[0].accounts[1] = 1,
+    ExecutionMessageValidationError::ConsumeNonceAccountNotWritable;
+    "readonly consume nonce account"
+)]
+fn rejects_invalid_execution_message(
+    mutate: fn(&mut v1::Message),
+    expected: ExecutionMessageValidationError,
+) {
+    let program_id = Address::new_unique();
+    let authority = Address::new_unique();
+    let pda = ProgrammaticSigner::derive_address(&program_id, Scheme::Ed25519, &authority);
+    let nonce_account = Address::new_unique();
+
+    let mut message = sample_execution_message(&program_id, &nonce_account, &pda, &authority, &[]);
+    mutate(&mut message);
+    assert_eq!(
+        validate_execution_message(&program_id, &message),
+        Err(expected)
+    );
+}
+
+#[test_case(consume_nonce; "nested consume nonce")]
+#[test_case(
+    |program_id, _pda, other_nonce| {
+        let inner_authority = Address::new_unique();
+        let inner_pda =
+            ProgrammaticSigner::derive_address(program_id, Scheme::Ed25519, &inner_authority);
+        let inner_msg =
+            sample_execution_message(program_id, other_nonce, &inner_pda, &inner_authority, &[]);
+        execute(program_id, vec![], vec![], &inner_msg)
+    };
+    "nested execute"
+)]
+fn rejects_disallowed_self_invocation_in_execution_message(
+    build_ix: fn(&Address, &Address, &Address) -> Instruction,
+) {
+    let program_id = Address::new_unique();
+    let authority = Address::new_unique();
+    let pda = ProgrammaticSigner::derive_address(&program_id, Scheme::Ed25519, &authority);
+    let nonce_account = Address::new_unique();
+    let other_nonce = Address::new_unique();
+
+    let disallowed_ix = build_ix(&program_id, &pda, &other_nonce);
+    let message = sample_execution_message(
+        &program_id,
+        &nonce_account,
+        &pda,
+        &authority,
+        &[disallowed_ix],
+    );
+    assert_eq!(
+        validate_execution_message(&program_id, &message),
+        Err(ExecutionMessageValidationError::DisallowedSelfInvocation)
     );
 }

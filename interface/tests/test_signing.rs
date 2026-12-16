@@ -6,7 +6,7 @@ use {
     solana_signer::{Signer, SignerError},
     spl_programmatic_signer_interface::{
         id,
-        instruction::{AccountIndex, AuthoritySignature, Instruction},
+        instruction::{AccountIndex, AuthoritySignature, Instruction, consume_nonce},
         message::execution_message,
         pda::ProgrammaticSigner,
         schemes::{
@@ -37,6 +37,7 @@ fn sample_message(
 
 #[test]
 fn rejects_invalid_execution_message() {
+    // Full validation coverage lives in `test_message`. This verifies `sign_execution_message` delegates.
     let program_id = id();
     let authority = Keypair::new();
 
@@ -57,34 +58,28 @@ fn rejects_invalid_execution_message() {
         Err(SignerError::InvalidInput(_))
     ));
 
-    // Non-default transaction config is dropped on the wire by Execute
-    let mut with_config = sample_message(&program_id, &Address::new_unique(), &[&authority]);
-    with_config.config.priority_fee = Some(1_000);
+    // Disallowed self-invocation in payload is rejected before signing
+    let nonce_account = Address::new_unique();
+    let pda = ProgrammaticSigner::derive_address(&program_id, Scheme::Ed25519, &authority.pubkey());
+    let with_nested_consume = execution_message(
+        &program_id,
+        &nonce_account,
+        &pda,
+        Hash::new_from_array([1; 32]),
+        &[consume_nonce(&program_id, &pda, &nonce_account)],
+        &[authority.pubkey()],
+    )
+    .unwrap();
     assert!(matches!(
-        sign_execution_message(&program_id, &with_config, &[&authority]),
+        sign_execution_message(&program_id, &with_nested_consume, &[&authority]),
         Err(SignerError::InvalidInput(_))
     ));
 
-    // Empty instructions lack the ConsumeNonce marker
-    let mut no_instructions = sample_message(&program_id, &Address::new_unique(), &[&authority]);
-    no_instructions.instructions.clear();
+    // Message built for a different program ID is rejected
+    let other_program_id = Address::new_unique();
+    let for_other_program = sample_message(&other_program_id, &nonce_account, &[&authority]);
     assert!(matches!(
-        sign_execution_message(&program_id, &no_instructions, &[&authority]),
-        Err(SignerError::InvalidInput(_))
-    ));
-
-    // First instruction must be a 2-account ConsumeNonce targeting this program
-    let mut wrong_data = sample_message(&program_id, &Address::new_unique(), &[&authority]);
-    wrong_data.instructions[0].data = vec![99];
-    assert!(matches!(
-        sign_execution_message(&program_id, &wrong_data, &[&authority]),
-        Err(SignerError::InvalidInput(_))
-    ));
-
-    let mut wrong_program = sample_message(&program_id, &Address::new_unique(), &[&authority]);
-    wrong_program.instructions[0].program_id_index = 2;
-    assert!(matches!(
-        sign_execution_message(&program_id, &wrong_program, &[&authority]),
+        sign_execution_message(&program_id, &for_other_program, &[&authority]),
         Err(SignerError::InvalidInput(_))
     ));
 }
