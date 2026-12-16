@@ -2,20 +2,20 @@ mod execute;
 mod nonce;
 
 use {
-    crate::{error::Error, instruction::Instruction, scheme::SignatureScheme},
     execute::process_execute,
     nonce::{WithdrawAmount, process_initialize_nonce, process_withdraw_nonce},
     pinocchio::{AccountView, Address, ProgramResult},
+    spl_programmatic_signer_interface::{error::Error, instruction::Instruction},
 };
 
-/// Entrypoint processor for an SPL Programmatic Signer program implementing [`SignatureScheme`].
+/// Entrypoint processor for the SPL Programmatic Signer program.
 #[inline(always)]
-pub fn process_instruction<S: SignatureScheme>(
+pub fn process_instruction(
     program_id: &Address,
     accounts: &mut [AccountView],
     instruction_data: &[u8],
 ) -> ProgramResult {
-    match Instruction::<S::Signature>::try_from_bytes(instruction_data)? {
+    match Instruction::try_from_bytes(instruction_data)? {
         Instruction::InitializeNonce => process_initialize_nonce(program_id, accounts),
         Instruction::WithdrawNonce { lamports } => {
             process_withdraw_nonce(program_id, accounts, WithdrawAmount::Lamports(lamports))
@@ -29,7 +29,7 @@ pub fn process_instruction<S: SignatureScheme>(
             header,
             expected_nonce,
             instructions,
-        } => process_execute::<S>(
+        } => process_execute(
             program_id,
             accounts,
             header,
