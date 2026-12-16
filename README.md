@@ -1,4 +1,4 @@
-# Ed25519 Programmatic Signer
+# Programmatic Signer
 
 Long-lived authorizations for Solana. Sign now, submit later.
 
@@ -12,7 +12,7 @@ other accounts.
 > Deployed on Devnet only and not yet fully audited. The crates on crates.io are name placeholders and the npm package
 > is not yet published.
 
-- **Ed25519 Programmatic Signer:** `Ed255nx6SsXdu34c2k3tJV8qcitpg2CHbW1bmPNLpsDm`
+- **Programmatic Signer:** `PgSigCFDRvhwqYKf7zxFeyKX3uk3u3Q8wPifH3HqQFJ`
 
 ## Documentation
 
