@@ -1,20 +1,12 @@
 import {
     argumentValueNode,
     arrayTypeNode,
-    assertIsNode,
-    definedTypeLinkNode,
     instructionAccountDisplayNode,
     instructionRemainingAccountsNode,
-    numberTypeNode,
-    prefixedCountNode,
-    programNode,
     publicKeyTypeNode,
     remainderCountNode,
     resolverValueNode,
-    rootNode,
-    rootNodeVisitor,
 } from 'codama';
-import { readFileSync } from 'node:fs';
 
 // Adds `accountKeys` to `getExecuteInstruction` for the account resolver without serializing it into instruction data
 const accountKeysArgument = {
@@ -31,7 +23,7 @@ const executeRemainingAccounts = instructionRemainingAccountsNode(
             argumentValueNode('accountKeys'),
             argumentValueNode('relaySigners'),
         ],
-        docs: "Preserves each signed message account's writable role and marks listed relay signers as transaction signers.",
+        docs: 'Builds outer Execute accounts in signed v1 message order, dropping write locks on unused accounts and marking listed relay signers as transaction signers.',
     }),
     {
         display: instructionAccountDisplayNode({ label: 'Execution message accounts' }),
@@ -41,32 +33,9 @@ const executeRemainingAccounts = instructionRemainingAccountsNode(
     },
 );
 
-// Replaces core's generic raw-bytes signatures arg with the concrete Ed25519 Vec<AuthoritySignature>
-const signaturesArgType = arrayTypeNode(
-    definedTypeLinkNode('authoritySignature'),
-    prefixedCountNode(numberTypeNode('u8')),
-);
-
-const MERGED_FIELDS = ['accounts', 'constants', 'definedTypes', 'docs', 'errors', 'events', 'instructions', 'pdas'];
-
-// codama-rs scans one crate at a time, so merge shared core/ definitions into the ed25519 program IDL
-export const mergeCoreIdlVisitor = coreIdlPath =>
-    rootNodeVisitor(root => {
-        const core = JSON.parse(readFileSync(new URL(coreIdlPath, import.meta.url), 'utf8'));
-        assertIsNode(core, 'rootNode');
-        const merged = Object.fromEntries(
-            MERGED_FIELDS.map(field => [field, [...(core.program[field] ?? []), ...(root.program[field] ?? [])]]),
-        );
-        return rootNode(programNode({ ...root.program, ...merged }), root.additionalPrograms);
-    });
-
 export default {
-    idl: 'target/codama-idl/ed25519-interface.json',
+    idl: 'target/codama-idl/interface.json',
     before: [
-        {
-            from: './codama.mjs#mergeCoreIdlVisitor',
-            args: ['target/codama-idl/core.json'],
-        },
         {
             from: 'codama#updateInstructionsVisitor',
             args: [
@@ -74,7 +43,6 @@ export default {
                     execute: {
                         arguments: {
                             accountKeys: accountKeysArgument,
-                            signatures: { type: signaturesArgType },
                         },
                         remainingAccounts: [executeRemainingAccounts],
                     },

@@ -31,7 +31,7 @@ type ExecuteAccountsResolverScope = Readonly<{
 const isValidIndex = (index: number, max: number) => Number.isInteger(index) && index >= 0 && index < max;
 
 /**
- * Builds the outer `Execute` account metas in signed v1 message order (mirroring `core/src/instruction.rs`).
+ * Builds the outer `Execute` account metas in signed v1 message order (mirroring `interface/src/instruction.rs`).
  *
  * Skips write locks on accounts unused by `ConsumeNonce` (`instructions[0].accounts[1]`) or payload
  * instructions (`instructions[1..]`). Only `relaySigners` become outer signers (preserving any
