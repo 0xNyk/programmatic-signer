@@ -17,7 +17,7 @@ use {
     solana_signature::Signature,
     solana_signer::Signer,
     solana_system_interface::instruction::transfer,
-    spl_programmatic_signer_core::message::execution_message as core_execution_message,
+    spl_programmatic_signer_interface::message::execution_message,
     std::{collections::BTreeSet, path::PathBuf, process::Output},
     tempfile::TempDir,
     test_case::test_case,
@@ -566,11 +566,8 @@ fn rejects_missing_consume_nonce_instruction(empty: bool) {
 )]
 fn rejects_consume_nonce_with_invalid_accounts(accounts: Vec<AccountMeta>, expected: &str) {
     let env = SubmitTestEnv::new();
-    let instruction = Instruction::new_with_bytes(
-        spl_ed25519_programmatic_signer_interface::id(),
-        &[4],
-        accounts,
-    );
+    let instruction =
+        Instruction::new_with_bytes(spl_programmatic_signer_interface::id(), &[4], accounts);
     let message = VersionedMessage::V1(
         v1::Message::try_compile_with_config(
             &env.authority.pubkey(),
@@ -590,13 +587,13 @@ fn rejects_disallowed_self_instruction_in_payload(discriminator: u8) {
     let authority = env.authority.pubkey();
     let signer = programmatic_signer(&authority);
     let self_ix = Instruction::new_with_bytes(
-        spl_ed25519_programmatic_signer_interface::id(),
+        spl_programmatic_signer_interface::id(),
         &[discriminator],
         vec![],
     );
     let message = VersionedMessage::V1(
-        core_execution_message(
-            &spl_ed25519_programmatic_signer_interface::id(),
+        execution_message(
+            &spl_programmatic_signer_interface::id(),
             &env.nonce_account,
             &signer,
             Hash::new_unique(),
