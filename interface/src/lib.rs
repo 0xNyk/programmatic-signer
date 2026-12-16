@@ -8,6 +8,7 @@ pub mod message;
 pub mod pda;
 pub mod schemes;
 pub mod state;
+pub mod verifier;
 
 solana_address::declare_id!("PgSigCFDRvhwqYKf7zxFeyKX3uk3u3Q8wPifH3HqQFJ");
 

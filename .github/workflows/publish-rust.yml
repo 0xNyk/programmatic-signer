@@ -12,6 +12,7 @@ on:
           - clients/cli
           - interface
           - program
+          - verifiers/ed25519
       level:
         description: Level
         required: true
@@ -76,7 +77,7 @@ jobs:
       attestations: write
       artifact-metadata: write
     with:
-      sbpf-program-packages: "program"
+      sbpf-program-packages: "program verifiers-ed25519"
       solana-cli-version: ${{ needs.set_env.outputs.SOLANA_CLI_VERSION }}
       clippy-toolchain: ${{ needs.set_env.outputs.RUST_TOOLCHAIN_NIGHTLY }}
       rustfmt-toolchain: ${{ needs.set_env.outputs.RUST_TOOLCHAIN_NIGHTLY }}

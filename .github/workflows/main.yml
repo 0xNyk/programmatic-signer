@@ -8,9 +8,9 @@ on:
 env:
   IDL_PACKAGES: "['workspace']"
   JS_PACKAGES: "['clients-js']"
-  RUST_PACKAGES: "['clients-cli', 'interface', 'program']"
-  SBPF_PROGRAM_PACKAGES: "['program']"
-  NO_STD_ALLOC_PACKAGES: "['interface', 'program']"
+  RUST_PACKAGES: "['clients-cli', 'interface', 'program', 'verifiers-ed25519']"
+  SBPF_PROGRAM_PACKAGES: "['program', 'verifiers-ed25519']"
+  NO_STD_ALLOC_PACKAGES: "['interface', 'program', 'verifiers-ed25519']"
 
 jobs:
   set_env:

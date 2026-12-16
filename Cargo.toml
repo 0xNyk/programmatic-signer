@@ -4,6 +4,7 @@ members = [
     "clients/cli",
     "interface",
     "program",
+    "verifiers/ed25519",
 ]
 
 [workspace.package]

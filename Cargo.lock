@@ -10247,6 +10247,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "spl-programmatic-signer-ed25519-verifier"
+version = "0.1.0"
+dependencies = [
+ "brine-ed25519",
+ "mollusk-svm",
+ "pinocchio",
+ "solana-account",
+ "solana-address 2.9.0",
+ "solana-instruction 4.0.0",
+ "solana-keypair",
+ "solana-program-error",
+ "solana-signer",
+ "spl-programmatic-signer-interface",
+ "test-case",
+]
+
+[[package]]
 name = "spl-programmatic-signer-interface"
 version = "1.0.0"
 dependencies = [
