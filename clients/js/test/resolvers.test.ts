@@ -10,12 +10,14 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import {
-    ED25519_PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS,
-    Ed25519ProgrammaticSignerInstruction,
+    PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS,
+    ProgrammaticSignerInstruction,
+    ed25519AuthoritySignature,
     getAuthoritySignatureCodec,
     getExecuteInstruction,
-    identifyEd25519ProgrammaticSignerInstruction,
+    identifyProgrammaticSignerInstruction,
     parseExecuteInstruction,
+    schemeSignature,
 } from '../src';
 
 const addressDecoder = getAddressDecoder();
@@ -30,7 +32,7 @@ const TEST_ACCOUNTS = {
     invokedProgram: getTestAddress(14),
     writable: getTestAddress(15),
     readonly: getTestAddress(16),
-    signerProgram: ED25519_PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS,
+    signerProgram: PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS,
 } as const;
 const DEFAULT_KEYS: readonly Address[] = [
     TEST_ACCOUNTS.pdaSigner,
@@ -73,9 +75,9 @@ const getExecuteAccounts = (
             })),
         ],
         relaySigners: [...(config.relaySigners ?? [])],
-        signatures: [{ accountIndex: 1, signature: new Uint8Array(64) }],
+        signatures: [ed25519AuthoritySignature(1, new Uint8Array(64))],
     });
-    expect(instruction.programAddress).toBe(ED25519_PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS);
+    expect(instruction.programAddress).toBe(PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS);
     return instruction.accounts;
 };
 
@@ -204,17 +206,33 @@ describe('execute remaining account resolver', () => {
 });
 
 describe('execute wire format', () => {
-    it('encodes AuthoritySignature with accountIndex and 64-byte signature', () => {
+    it('encodes AuthoritySignature with 0-based SchemeSignature tag for Ed25519', () => {
         const codec = getAuthoritySignatureCodec();
-        const sigA = new Uint8Array(64).fill(3);
-
-        const encoded = codec.encode({ accountIndex: 2, signature: sigA });
-        expect(encoded.length).toBe(65);
-        expect(encoded[0]).toBe(2);
-        expect(codec.decode(encoded)).toEqual({ accountIndex: 2, signature: sigA });
+        const edSig = new Uint8Array(64).fill(3);
+        const edEncoded = codec.encode(ed25519AuthoritySignature(2, edSig));
+        expect(edEncoded.length).toBe(66);
+        expect(edEncoded[0]).toBe(2);
+        expect(edEncoded[1]).toBe(0);
+        expect(codec.decode(edEncoded)).toEqual({
+            accountIndex: 2,
+            signature: schemeSignature('Ed25519', [edSig]),
+        });
     });
 
-    it('matches the Rust Execute wire format including ShortU16 lengths', () => {
+    it('rejects non-64-byte Ed25519 signatures in ed25519AuthoritySignature', () => {
+        expect(() => ed25519AuthoritySignature(0, new Uint8Array(63))).toThrow();
+        expect(() => ed25519AuthoritySignature(0, new Uint8Array(65))).toThrow();
+    });
+
+    it('rejects unknown SchemeSignature tags when decoding AuthoritySignature', () => {
+        const codec = getAuthoritySignatureCodec();
+        const encoded = codec.encode(ed25519AuthoritySignature(2, new Uint8Array(64).fill(3)));
+        const withUnknownTag = new Uint8Array(encoded);
+        withUnknownTag[1] = 255;
+        expect(() => codec.decode(withUnknownTag)).toThrow();
+    });
+
+    it('matches the Rust Execute wire format including SchemeSignature tag and ShortU16 lengths', () => {
         const sig = new Uint8Array(64).fill(9);
         const largeData = new Uint8Array(130).fill(0xab);
         const expectedNonceBytes = addressEncoder.encode(EXPECTED_NONCE);
@@ -232,13 +250,14 @@ describe('execute wire format', () => {
                 { accounts: [0, 4], data: largeData, programIdIndex: 3 },
             ],
             relaySigners: [1],
-            signatures: [{ accountIndex: 1, signature: sig }],
+            signatures: [ed25519AuthoritySignature(1, sig)],
         });
 
         const expectedBytes = new Uint8Array([
             3, // Execute discriminator
             1, // signatures len (u8)
             1, // signatures[0].accountIndex
+            0, // SchemeSignature::Ed25519 tag
             ...sig,
             1, // relaySigners len (u8)
             1, // relaySigners[0]
@@ -263,9 +282,7 @@ describe('execute wire format', () => {
         ]);
 
         expect(instruction.data).toEqual(expectedBytes);
-        expect(identifyEd25519ProgrammaticSignerInstruction(instruction.data)).toBe(
-            Ed25519ProgrammaticSignerInstruction.Execute,
-        );
+        expect(identifyProgrammaticSignerInstruction(instruction.data)).toBe(ProgrammaticSignerInstruction.Execute);
         expect(parseExecuteInstruction(instruction).data).toEqual({
             discriminator: 3,
             expectedNonce: EXPECTED_NONCE,
@@ -279,7 +296,7 @@ describe('execute wire format', () => {
                 { accounts: [0, 4], data: largeData, programIdIndex: 3 },
             ],
             relaySigners: [1],
-            signatures: [{ accountIndex: 1, signature: sig }],
+            signatures: [{ accountIndex: 1, signature: schemeSignature('Ed25519', [sig]) }],
         });
     });
 });
