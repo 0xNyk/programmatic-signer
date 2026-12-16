@@ -1,23 +1,54 @@
+//! Ed25519 verifier for the SPL Programmatic Signer program.
+//!
+//! Implements `Verify` from [`spl_programmatic_signer_verifier_interface`] with strict canonical
+//! checks via `brine-ed25519`. The signature is the raw 64-byte Ed25519 signature, and the
+//! authority's address is its public key. The program is stateless: it reads no account data and
+//! writes nothing.
+#![no_std]
+
 use {
-    pinocchio::{AccountView, ProgramResult},
-    solana_signature::Signature,
-    spl_programmatic_signer_core::{error::Error, scheme::SignatureScheme},
+    pinocchio::{
+        AccountView, Address, ProgramResult, error::ProgramError, no_allocator,
+        nostd_panic_handler, program_entrypoint,
+    },
+    spl_programmatic_signer_verifier_interface::VerifierInstruction,
 };
 
-/// Ed25519 [`SignatureScheme`] that verifies Ed25519 message signatures with strict canonical
-/// checks via `brine-ed25519`.
-pub struct Ed25519;
+/// Byte length of an Ed25519 signature.
+pub const SIGNATURE_LEN: usize = 64;
 
-impl SignatureScheme for Ed25519 {
-    type Signature = Signature;
+program_entrypoint!(process_instruction);
+// Nothing allocates: verification reads borrowed instruction data
+no_allocator!();
+nostd_panic_handler!();
 
-    fn verify(
-        authority: &AccountView,
-        signature: &Self::Signature,
-        message_bytes: &[u8],
-    ) -> ProgramResult {
-        // The Ed25519 public key is the authority's address, so the account itself is not read
-        brine_ed25519::verify_strict(authority.address(), signature.as_array(), &[message_bytes])
-            .map_err(|_| Error::InvalidSignature.into())
-    }
+fn process_instruction(
+    _program_id: &Address,
+    accounts: &mut [AccountView],
+    instruction_data: &[u8],
+) -> ProgramResult {
+    let Some(VerifierInstruction::Verify { signature, message }) =
+        VerifierInstruction::parse(instruction_data)
+    else {
+        return Err(ProgramError::InvalidInstructionData);
+    };
+    let [authority, ..] = accounts else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    let signature: &[u8; SIGNATURE_LEN] = signature
+        .try_into()
+        .map_err(|_| ProgramError::InvalidInstructionData)?;
+
+    verify(authority, signature, message)
+}
+
+/// Verifies an Ed25519 `signature` by `authority` over `message_bytes`.
+fn verify(
+    authority: &AccountView,
+    signature: &[u8; SIGNATURE_LEN],
+    message_bytes: &[u8],
+) -> ProgramResult {
+    // The Ed25519 public key is the authority's address, so the account itself is not read
+    brine_ed25519::verify_strict(authority.address(), signature, &[message_bytes])
+        .map_err(|_| ProgramError::MissingRequiredSignature)
 }
