@@ -1,11 +1,12 @@
 #[cfg(feature = "codama")]
-use codama_macros::CodamaInstructions;
+use codama_macros::{CodamaInstructions, CodamaType};
 use {
+    crate::schemes::{SchemeSignature, ed25519},
     alloc::vec::Vec,
     solana_hash::Hash,
     solana_message::{MessageHeader, compiled_instruction::CompiledInstruction},
     solana_program_error::ProgramError,
-    wincode::{SchemaRead, SchemaWrite, config::DefaultConfig, containers},
+    wincode::{SchemaRead, SchemaWrite, containers},
 };
 #[cfg(feature = "client")]
 use {
@@ -25,17 +26,27 @@ pub type AccountIndex = u8;
 /// as an offchain approval on the authority's signer slot) without forwarding a relay transaction
 /// signature on the authority itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, SchemaRead, SchemaWrite)]
-pub struct AuthoritySignature<Sig> {
+#[cfg_attr(feature = "codama", derive(CodamaType))]
+pub struct AuthoritySignature<'a> {
     /// Index of the signing authority in `message.account_keys[..num_required_signatures]`.
+    #[cfg_attr(feature = "codama", codama(type = number(u8)))]
     pub account_index: AccountIndex,
-    /// Raw offchain signature over the serialized `v1::Message`.
-    pub signature: Sig,
+    /// Offchain signature over the serialized `v1::Message`.
+    pub signature: SchemeSignature<'a>,
 }
 
-/// Instructions supported by an SPL Programmatic Signer program.
-///
-/// Generic over `Sig`, the raw offchain signature type verified by the program's signing scheme
-/// (for example, a 64-byte Ed25519 signature).
+impl<'a> AuthoritySignature<'a> {
+    /// Creates an Ed25519 [`AuthoritySignature`].
+    #[inline(always)]
+    pub const fn ed25519(account_index: AccountIndex, signature: &'a ed25519::Signature) -> Self {
+        Self {
+            account_index,
+            signature: SchemeSignature::Ed25519(signature),
+        }
+    }
+}
+
+/// Instructions supported by the SPL Programmatic Signer program.
 #[derive(Clone, Debug, PartialEq, Eq, SchemaRead, SchemaWrite)]
 #[wincode(tag_encoding = "u8")]
 #[cfg_attr(
@@ -43,7 +54,7 @@ pub struct AuthoritySignature<Sig> {
     derive(CodamaInstructions),
     codama(enum_discriminator(size = number(u8)))
 )]
-pub enum Instruction<Sig> {
+pub enum Instruction<'a> {
     /// Initializes a caller-created, program-owned nonce account for an authority.
     ///
     /// Accounts:
@@ -70,13 +81,14 @@ pub enum Instruction<Sig> {
             display(skip = always)
         ))
     )]
+    #[wincode(tag = 0)]
     InitializeNonce,
 
     /// Withdraws lamports from a nonce account to a destination.
     ///
-    /// The stored authority must sign. If the account is not an initialized nonce,
-    /// the authority must instead be the nonce account itself, signing with its
-    /// own keypair; this recovers funds from an account that was created with the
+    /// The stored authority must sign. If the account is not initialized, the
+    /// authority must instead be the nonce account itself, signing with its own
+    /// keypair; this recovers funds from an account that was created with the
     /// wrong size. A partial withdrawal must leave at least the rent-exempt
     /// minimum. Withdrawing the entire balance closes the account (removing its
     /// data and assigning it to the system program); for an initialized nonce this
@@ -117,6 +129,7 @@ pub enum Instruction<Sig> {
             display(label = "Withdrawal destination")
         ))
     )]
+    #[wincode(tag = 1)]
     WithdrawNonce {
         /// Number of lamports to withdraw. Withdrawing the full balance closes the account.
         lamports: u64,
@@ -160,6 +173,7 @@ pub enum Instruction<Sig> {
             display(label = "Withdrawal destination")
         ))
     )]
+    #[wincode(tag = 2)]
     CloseNonce,
 
     /// Executes instructions signed offchain on behalf of one or more
@@ -198,14 +212,15 @@ pub enum Instruction<Sig> {
         feature = "codama",
         codama(display(intent = "Execute pre-signed instructions"))
     )]
+    #[wincode(tag = 3)]
     Execute {
-        #[wincode(with = "containers::Vec<AuthoritySignature<Sig>, u8>")]
+        #[wincode(with = "containers::Vec<AuthoritySignature<'a>, u8>")]
         #[cfg_attr(
             feature = "codama",
-            codama(type = bytes),
+            codama(type = array(link("authoritySignature"), prefixed_count(number(u8)))),
             codama(display(label = "Authority signatures"))
         )]
-        signatures: Vec<AuthoritySignature<Sig>>,
+        signatures: Vec<AuthoritySignature<'a>>,
         #[wincode(with = "containers::Vec<AccountIndex, u8>")]
         #[cfg_attr(
             feature = "codama",
@@ -263,14 +278,12 @@ pub enum Instruction<Sig> {
         )),
         codama(account(name = "nonce_account", writable, docs = "Nonce account to consume"))
     )]
+    #[wincode(tag = 4)]
     ConsumeNonce,
 }
 
-impl<Sig> Instruction<Sig> {
-    pub fn try_from_bytes<'de>(bytes: &'de [u8]) -> Result<Self, ProgramError>
-    where
-        Sig: SchemaRead<'de, DefaultConfig, Dst = Sig>,
-    {
+impl<'a> Instruction<'a> {
+    pub fn try_from_bytes(bytes: &'a [u8]) -> Result<Self, ProgramError> {
         wincode::deserialize_exact(bytes).map_err(|_| ProgramError::InvalidInstructionData)
     }
 }
@@ -280,7 +293,7 @@ impl<Sig> Instruction<Sig> {
 /// Permits only nonce management instructions and blocks everything else (including empty data,
 /// nested `Execute`, nested `ConsumeNonce`, and unknown discriminators).
 pub fn is_allowed_self_instruction(data: &[u8]) -> bool {
-    match Instruction::<()>::try_from_bytes(data) {
+    match Instruction::try_from_bytes(data) {
         Ok(
             Instruction::InitializeNonce
             | Instruction::WithdrawNonce { .. }
@@ -299,7 +312,7 @@ pub fn initialize_nonce(
 ) -> SolanaInstruction {
     SolanaInstruction::new_with_wincode(
         *program_id,
-        &Instruction::<()>::InitializeNonce,
+        &Instruction::InitializeNonce,
         vec![
             AccountMeta::new(*nonce_account, false),
             AccountMeta::new_readonly(*authority, false),
@@ -323,7 +336,7 @@ pub fn withdraw_nonce(
 ) -> SolanaInstruction {
     SolanaInstruction::new_with_wincode(
         *program_id,
-        &Instruction::<()>::WithdrawNonce { lamports },
+        &Instruction::WithdrawNonce { lamports },
         vec![
             AccountMeta::new_readonly(*authority, true),
             AccountMeta::new(*nonce_account, false),
@@ -346,7 +359,7 @@ pub fn close_nonce(
 ) -> SolanaInstruction {
     SolanaInstruction::new_with_wincode(
         *program_id,
-        &Instruction::<()>::CloseNonce,
+        &Instruction::CloseNonce,
         vec![
             AccountMeta::new_readonly(*authority, true),
             AccountMeta::new(*nonce_account, false),
@@ -365,7 +378,7 @@ pub fn consume_nonce(
 ) -> SolanaInstruction {
     SolanaInstruction::new_with_wincode(
         *program_id,
-        &Instruction::<()>::ConsumeNonce,
+        &Instruction::ConsumeNonce,
         vec![
             AccountMeta::new_readonly(*authority, true),
             AccountMeta::new(*nonce_account, false),
@@ -383,15 +396,12 @@ pub fn consume_nonce(
 /// Accounts whose index appears in `relay_signers` are marked `is_signer = true`, and all other
 /// accounts start with `is_signer = false`.
 #[cfg(feature = "client")]
-pub fn execute<Sig>(
+pub fn execute(
     program_id: &Address,
-    signatures: Vec<AuthoritySignature<Sig>>,
+    signatures: Vec<AuthoritySignature<'_>>,
     relay_signers: Vec<AccountIndex>,
     message: &v1::Message,
-) -> SolanaInstruction
-where
-    Sig: SchemaWrite<DefaultConfig, Src = Sig>,
-{
+) -> SolanaInstruction {
     // `instructions[0]` is `ConsumeNonce`, whose second account is the nonce account
     let nonce_account = message
         .instructions
@@ -438,6 +448,7 @@ where
 mod tests {
     use {
         super::{AuthoritySignature, Instruction, is_allowed_self_instruction},
+        crate::schemes::{SchemeSignature, ed25519},
         alloc::vec,
         solana_hash::Hash,
         solana_message::{MessageHeader, compiled_instruction::CompiledInstruction},
@@ -445,16 +456,16 @@ mod tests {
         test_case::test_case,
     };
 
-    fn sample_execute() -> Instruction<u8> {
+    fn sample_execute() -> Instruction<'static> {
         Instruction::Execute {
             signatures: vec![
                 AuthoritySignature {
                     account_index: 1,
-                    signature: 7,
+                    signature: SchemeSignature::Ed25519(&[7; 64]),
                 },
                 AuthoritySignature {
                     account_index: 2,
-                    signature: 9,
+                    signature: SchemeSignature::Ed25519(&[9; 64]),
                 },
             ],
             relay_signers: vec![2],
@@ -476,12 +487,15 @@ mod tests {
     fn authority_signature_round_trip() {
         let sig = AuthoritySignature {
             account_index: 2,
-            signature: 7u8,
+            signature: SchemeSignature::Ed25519(&[7; 64]),
         };
+
         let bytes = wincode::serialize(&sig).unwrap();
-        assert_eq!(bytes, vec![2, 7]);
+        assert_eq!(bytes.len(), 2 + ed25519::SIGNATURE_LEN);
+        assert_eq!(bytes[0], 2);
+        assert_eq!(bytes[1], 0);
         assert_eq!(
-            wincode::deserialize_exact::<AuthoritySignature<u8>>(&bytes).unwrap(),
+            wincode::deserialize_exact::<AuthoritySignature<'_>>(&bytes).unwrap(),
             sig
         );
     }
@@ -491,7 +505,7 @@ mod tests {
     #[test_case(Instruction::CloseNonce, 2; "close")]
     #[test_case(sample_execute(), 3; "execute")]
     #[test_case(Instruction::ConsumeNonce, 4; "consume")]
-    fn instruction_tags_and_round_trip(instruction: Instruction<u8>, expected_tag: u8) {
+    fn instruction_tags_and_round_trip(instruction: Instruction<'static>, expected_tag: u8) {
         let bytes = wincode::serialize(&instruction).unwrap();
         assert_eq!(bytes[0], expected_tag);
         assert_eq!(Instruction::try_from_bytes(&bytes).unwrap(), instruction);
@@ -499,7 +513,7 @@ mod tests {
         let mut trailing = bytes;
         trailing.extend_from_slice(&[1, 2, 3]);
         assert_eq!(
-            Instruction::<u8>::try_from_bytes(&trailing),
+            Instruction::try_from_bytes(&trailing),
             Err(ProgramError::InvalidInstructionData)
         );
     }
@@ -508,7 +522,7 @@ mod tests {
     #[test_case(u8::MAX; "max tag")]
     fn try_from_bytes_rejects_unknown(tag: u8) {
         assert_eq!(
-            Instruction::<u8>::try_from_bytes(&[tag]),
+            Instruction::try_from_bytes(&[tag]),
             Err(ProgramError::InvalidInstructionData)
         );
     }
@@ -519,7 +533,7 @@ mod tests {
     #[test_case(sample_execute(), false)]
     #[test_case(Instruction::ConsumeNonce, false)]
     fn self_instruction_filter_allows_only_nonce_management(
-        instruction: Instruction<u8>,
+        instruction: Instruction<'static>,
         allowed: bool,
     ) {
         let mut bytes = wincode::serialize(&instruction).unwrap();
@@ -530,6 +544,8 @@ mod tests {
     }
 
     #[test_case(&[]; "empty")]
+    #[test_case(&[1; 8]; "truncated withdraw")]
+    #[test_case(&[3; 10]; "truncated execute")]
     #[test_case(&[5]; "unknown")]
     fn self_instruction_filter_rejects_invalid_bytes(data: &[u8]) {
         assert!(!is_allowed_self_instruction(data));
