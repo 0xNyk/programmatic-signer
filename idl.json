@@ -4,17 +4,31 @@
   "version": "1.9.2",
   "program": {
     "kind": "programNode",
-    "name": "ed25519ProgrammaticSigner",
-    "publicKey": "Ed255nx6SsXdu34c2k3tJV8qcitpg2CHbW1bmPNLpsDm",
+    "name": "programmaticSigner",
+    "publicKey": "PgSigCFDRvhwqYKf7zxFeyKX3uk3u3Q8wPifH3HqQFJ",
     "version": "1.0.0",
     "accounts": [
       {
         "kind": "accountNode",
         "name": "nonce",
-        "size": 72,
+        "size": 73,
         "data": {
           "kind": "structTypeNode",
           "fields": [
+            {
+              "kind": "structFieldTypeNode",
+              "name": "discriminator",
+              "defaultValueStrategy": "omitted",
+              "type": {
+                "kind": "numberTypeNode",
+                "format": "u8",
+                "endian": "le"
+              },
+              "defaultValue": {
+                "kind": "numberValueNode",
+                "number": 1
+              }
+            },
             {
               "kind": "structFieldTypeNode",
               "name": "nonce",
@@ -42,8 +56,13 @@
         },
         "discriminators": [
           {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          },
+          {
             "kind": "sizeDiscriminatorNode",
-            "size": 72
+            "size": 73
           }
         ]
       }
@@ -521,7 +540,7 @@
               "kind": "resolverValueNode",
               "name": "resolveExecutionMessageAccounts",
               "docs": [
-                "Preserves each signed message account's writable role and marks listed relay signers as transaction signers."
+                "Builds outer Execute accounts in signed v1 message order, dropping write locks on unused accounts and marking listed relay signers as transaction signers."
               ],
               "dependsOn": [
                 {
@@ -643,14 +662,60 @@
               "kind": "structFieldTypeNode",
               "name": "signature",
               "type": {
-                "kind": "fixedSizeTypeNode",
-                "size": 64,
-                "type": {
-                  "kind": "bytesTypeNode"
-                }
+                "kind": "definedTypeLinkNode",
+                "name": "schemeSignature"
               }
             }
           ]
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "scheme",
+        "type": {
+          "kind": "enumTypeNode",
+          "variants": [
+            {
+              "kind": "enumEmptyVariantTypeNode",
+              "name": "ed25519",
+              "discriminator": 0
+            }
+          ],
+          "size": {
+            "kind": "numberTypeNode",
+            "format": "u8",
+            "endian": "le"
+          }
+        }
+      },
+      {
+        "kind": "definedTypeNode",
+        "name": "schemeSignature",
+        "type": {
+          "kind": "enumTypeNode",
+          "variants": [
+            {
+              "kind": "enumTupleVariantTypeNode",
+              "name": "ed25519",
+              "tuple": {
+                "kind": "tupleTypeNode",
+                "items": [
+                  {
+                    "kind": "fixedSizeTypeNode",
+                    "size": 64,
+                    "type": {
+                      "kind": "bytesTypeNode"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "size": {
+            "kind": "numberTypeNode",
+            "format": "u8",
+            "endian": "le"
+          }
         }
       }
     ],
@@ -668,6 +733,14 @@
             "value": {
               "kind": "stringValueNode",
               "string": "programmatic-signer"
+            }
+          },
+          {
+            "kind": "variablePdaSeedNode",
+            "name": "scheme",
+            "type": {
+              "kind": "definedTypeLinkNode",
+              "name": "scheme"
             }
           },
           {

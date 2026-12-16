@@ -7,3 +7,5 @@
  */
 
 export * from './authoritySignature';
+export * from './scheme';
+export * from './schemeSignature';

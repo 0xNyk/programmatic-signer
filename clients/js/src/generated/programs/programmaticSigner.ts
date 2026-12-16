@@ -58,27 +58,27 @@ import {
 } from '../instructions';
 import { findProgrammaticSignerPda } from '../pdas';
 
-export const ED25519_PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS =
-    'Ed255nx6SsXdu34c2k3tJV8qcitpg2CHbW1bmPNLpsDm' as Address<'Ed255nx6SsXdu34c2k3tJV8qcitpg2CHbW1bmPNLpsDm'>;
+export const PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS =
+    'PgSigCFDRvhwqYKf7zxFeyKX3uk3u3Q8wPifH3HqQFJ' as Address<'PgSigCFDRvhwqYKf7zxFeyKX3uk3u3Q8wPifH3HqQFJ'>;
 
-export enum Ed25519ProgrammaticSignerAccount {
+export enum ProgrammaticSignerAccount {
     Nonce,
 }
 
-export function identifyEd25519ProgrammaticSignerAccount(
+export function identifyProgrammaticSignerAccount(
     account: { data: ReadonlyUint8Array } | ReadonlyUint8Array,
-): Ed25519ProgrammaticSignerAccount {
+): ProgrammaticSignerAccount {
     const data = 'data' in account ? account.data : account;
-    if (data.length === 72) {
-        return Ed25519ProgrammaticSignerAccount.Nonce;
+    if (containsBytes(data, getU8Encoder().encode(1), 0) && data.length === 73) {
+        return ProgrammaticSignerAccount.Nonce;
     }
     throw new SolanaError(SOLANA_ERROR__PROGRAM_CLIENTS__FAILED_TO_IDENTIFY_ACCOUNT, {
         accountData: data,
-        programName: 'ed25519ProgrammaticSigner',
+        programName: 'programmaticSigner',
     });
 }
 
-export enum Ed25519ProgrammaticSignerInstruction {
+export enum ProgrammaticSignerInstruction {
     InitializeNonce,
     WithdrawNonce,
     CloseNonce,
@@ -86,107 +86,98 @@ export enum Ed25519ProgrammaticSignerInstruction {
     ConsumeNonce,
 }
 
-export function identifyEd25519ProgrammaticSignerInstruction(
+export function identifyProgrammaticSignerInstruction(
     instruction: { data: ReadonlyUint8Array } | ReadonlyUint8Array,
-): Ed25519ProgrammaticSignerInstruction {
+): ProgrammaticSignerInstruction {
     const data = 'data' in instruction ? instruction.data : instruction;
     if (containsBytes(data, getU8Encoder().encode(0), 0)) {
-        return Ed25519ProgrammaticSignerInstruction.InitializeNonce;
+        return ProgrammaticSignerInstruction.InitializeNonce;
     }
     if (containsBytes(data, getU8Encoder().encode(1), 0)) {
-        return Ed25519ProgrammaticSignerInstruction.WithdrawNonce;
+        return ProgrammaticSignerInstruction.WithdrawNonce;
     }
     if (containsBytes(data, getU8Encoder().encode(2), 0)) {
-        return Ed25519ProgrammaticSignerInstruction.CloseNonce;
+        return ProgrammaticSignerInstruction.CloseNonce;
     }
     if (containsBytes(data, getU8Encoder().encode(3), 0)) {
-        return Ed25519ProgrammaticSignerInstruction.Execute;
+        return ProgrammaticSignerInstruction.Execute;
     }
     if (containsBytes(data, getU8Encoder().encode(4), 0)) {
-        return Ed25519ProgrammaticSignerInstruction.ConsumeNonce;
+        return ProgrammaticSignerInstruction.ConsumeNonce;
     }
     throw new SolanaError(SOLANA_ERROR__PROGRAM_CLIENTS__FAILED_TO_IDENTIFY_INSTRUCTION, {
         instructionData: data,
-        programName: 'ed25519ProgrammaticSigner',
+        programName: 'programmaticSigner',
     });
 }
 
-export type ParsedEd25519ProgrammaticSignerInstruction<
-    TProgram extends string = 'Ed255nx6SsXdu34c2k3tJV8qcitpg2CHbW1bmPNLpsDm',
+export type ParsedProgrammaticSignerInstruction<
+    TProgram extends string = 'PgSigCFDRvhwqYKf7zxFeyKX3uk3u3Q8wPifH3HqQFJ',
 > =
-    | ({
-          instructionType: Ed25519ProgrammaticSignerInstruction.InitializeNonce;
-      } & ParsedInitializeNonceInstruction<TProgram>)
-    | ({
-          instructionType: Ed25519ProgrammaticSignerInstruction.WithdrawNonce;
-      } & ParsedWithdrawNonceInstruction<TProgram>)
-    | ({ instructionType: Ed25519ProgrammaticSignerInstruction.CloseNonce } & ParsedCloseNonceInstruction<TProgram>)
-    | ({ instructionType: Ed25519ProgrammaticSignerInstruction.Execute } & ParsedExecuteInstruction<TProgram>)
-    | ({
-          instructionType: Ed25519ProgrammaticSignerInstruction.ConsumeNonce;
-      } & ParsedConsumeNonceInstruction<TProgram>);
+    | ({ instructionType: ProgrammaticSignerInstruction.InitializeNonce } & ParsedInitializeNonceInstruction<TProgram>)
+    | ({ instructionType: ProgrammaticSignerInstruction.WithdrawNonce } & ParsedWithdrawNonceInstruction<TProgram>)
+    | ({ instructionType: ProgrammaticSignerInstruction.CloseNonce } & ParsedCloseNonceInstruction<TProgram>)
+    | ({ instructionType: ProgrammaticSignerInstruction.Execute } & ParsedExecuteInstruction<TProgram>)
+    | ({ instructionType: ProgrammaticSignerInstruction.ConsumeNonce } & ParsedConsumeNonceInstruction<TProgram>);
 
-export function parseEd25519ProgrammaticSignerInstruction<TProgram extends string>(
+export function parseProgrammaticSignerInstruction<TProgram extends string>(
     instruction: Instruction<TProgram> & InstructionWithData<ReadonlyUint8Array>,
-): ParsedEd25519ProgrammaticSignerInstruction<TProgram> {
-    const instructionType = identifyEd25519ProgrammaticSignerInstruction(instruction);
+): ParsedProgrammaticSignerInstruction<TProgram> {
+    const instructionType = identifyProgrammaticSignerInstruction(instruction);
     switch (instructionType) {
-        case Ed25519ProgrammaticSignerInstruction.InitializeNonce: {
+        case ProgrammaticSignerInstruction.InitializeNonce: {
             assertIsInstructionWithAccounts(instruction);
             return {
-                instructionType: Ed25519ProgrammaticSignerInstruction.InitializeNonce,
+                instructionType: ProgrammaticSignerInstruction.InitializeNonce,
                 ...parseInitializeNonceInstruction(instruction),
             };
         }
-        case Ed25519ProgrammaticSignerInstruction.WithdrawNonce: {
+        case ProgrammaticSignerInstruction.WithdrawNonce: {
             assertIsInstructionWithAccounts(instruction);
             return {
-                instructionType: Ed25519ProgrammaticSignerInstruction.WithdrawNonce,
+                instructionType: ProgrammaticSignerInstruction.WithdrawNonce,
                 ...parseWithdrawNonceInstruction(instruction),
             };
         }
-        case Ed25519ProgrammaticSignerInstruction.CloseNonce: {
+        case ProgrammaticSignerInstruction.CloseNonce: {
             assertIsInstructionWithAccounts(instruction);
             return {
-                instructionType: Ed25519ProgrammaticSignerInstruction.CloseNonce,
+                instructionType: ProgrammaticSignerInstruction.CloseNonce,
                 ...parseCloseNonceInstruction(instruction),
             };
         }
-        case Ed25519ProgrammaticSignerInstruction.Execute: {
-            return {
-                instructionType: Ed25519ProgrammaticSignerInstruction.Execute,
-                ...parseExecuteInstruction(instruction),
-            };
+        case ProgrammaticSignerInstruction.Execute: {
+            return { instructionType: ProgrammaticSignerInstruction.Execute, ...parseExecuteInstruction(instruction) };
         }
-        case Ed25519ProgrammaticSignerInstruction.ConsumeNonce: {
+        case ProgrammaticSignerInstruction.ConsumeNonce: {
             assertIsInstructionWithAccounts(instruction);
             return {
-                instructionType: Ed25519ProgrammaticSignerInstruction.ConsumeNonce,
+                instructionType: ProgrammaticSignerInstruction.ConsumeNonce,
                 ...parseConsumeNonceInstruction(instruction),
             };
         }
         default:
             throw new SolanaError(SOLANA_ERROR__PROGRAM_CLIENTS__UNRECOGNIZED_INSTRUCTION_TYPE, {
                 instructionType: instructionType as string,
-                programName: 'ed25519ProgrammaticSigner',
+                programName: 'programmaticSigner',
             });
     }
 }
 
-export type Ed25519ProgrammaticSignerPlugin = {
-    accounts: Ed25519ProgrammaticSignerPluginAccounts;
-    instructions: Ed25519ProgrammaticSignerPluginInstructions;
-    pdas: Ed25519ProgrammaticSignerPluginPdas;
-    identifyAccount: typeof identifyEd25519ProgrammaticSignerAccount;
-    identifyInstruction: typeof identifyEd25519ProgrammaticSignerInstruction;
-    parseInstruction: typeof parseEd25519ProgrammaticSignerInstruction;
+export type ProgrammaticSignerPlugin = {
+    accounts: ProgrammaticSignerPluginAccounts;
+    instructions: ProgrammaticSignerPluginInstructions;
+    pdas: ProgrammaticSignerPluginPdas;
+    identifyAccount: typeof identifyProgrammaticSignerAccount;
+    identifyInstruction: typeof identifyProgrammaticSignerInstruction;
+    parseInstruction: typeof parseProgrammaticSignerInstruction;
 };
 
-export type Ed25519ProgrammaticSignerPluginAccounts = {
+export type ProgrammaticSignerPluginAccounts = {
     nonce: ReturnType<typeof getNonceCodec> & SelfFetchFunctions<NonceArgs, Nonce>;
 };
 
-export type Ed25519ProgrammaticSignerPluginInstructions = {
+export type ProgrammaticSignerPluginInstructions = {
     initializeNonce: (
         input: InitializeNonceInput,
         config?: { programAddress?: Address | HasAddress },
@@ -209,18 +200,18 @@ export type Ed25519ProgrammaticSignerPluginInstructions = {
     ) => ReturnType<typeof getConsumeNonceInstruction> & SelfPlanAndSendFunctions;
 };
 
-export type Ed25519ProgrammaticSignerPluginPdas = { programmaticSigner: typeof findProgrammaticSignerPda };
+export type ProgrammaticSignerPluginPdas = { programmaticSigner: typeof findProgrammaticSignerPda };
 
-export type Ed25519ProgrammaticSignerPluginRequirements = ClientWithRpc<GetAccountInfoApi & GetMultipleAccountsApi> &
+export type ProgrammaticSignerPluginRequirements = ClientWithRpc<GetAccountInfoApi & GetMultipleAccountsApi> &
     ClientWithTransactionPlanning &
     ClientWithTransactionSending;
 
-export function ed25519ProgrammaticSignerProgram(config: { programAddress?: Address | HasAddress } = {}) {
-    return <T extends Ed25519ProgrammaticSignerPluginRequirements>(
+export function programmaticSignerProgram(config: { programAddress?: Address | HasAddress } = {}) {
+    return <T extends ProgrammaticSignerPluginRequirements>(
         client: T,
-    ): ExtendedClient<T, { ed25519ProgrammaticSigner: Ed25519ProgrammaticSignerPlugin }> => {
+    ): ExtendedClient<T, { programmaticSigner: ProgrammaticSignerPlugin }> => {
         return extendClient(client, {
-            ed25519ProgrammaticSigner: <Ed25519ProgrammaticSignerPlugin>{
+            programmaticSigner: <ProgrammaticSignerPlugin>{
                 accounts: { nonce: addSelfFetchFunctions(client, getNonceCodec()) },
                 instructions: {
                     initializeNonce: (input, instructionConfig) =>
@@ -265,9 +256,9 @@ export function ed25519ProgrammaticSignerProgram(config: { programAddress?: Addr
                             programAddress: pdaConfig?.programAddress ?? config.programAddress,
                         }),
                 },
-                identifyAccount: identifyEd25519ProgrammaticSignerAccount,
-                identifyInstruction: identifyEd25519ProgrammaticSignerInstruction,
-                parseInstruction: parseEd25519ProgrammaticSignerInstruction,
+                identifyAccount: identifyProgrammaticSignerAccount,
+                identifyInstruction: identifyProgrammaticSignerInstruction,
+                parseInstruction: parseProgrammaticSignerInstruction,
             },
         });
     };

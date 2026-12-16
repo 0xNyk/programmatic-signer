@@ -8,10 +8,6 @@
 
 import {
     combineCodec,
-    fixDecoderSize,
-    fixEncoderSize,
-    getBytesDecoder,
-    getBytesEncoder,
     getStructDecoder,
     getStructEncoder,
     getU8Decoder,
@@ -19,24 +15,29 @@ import {
     type FixedSizeCodec,
     type FixedSizeDecoder,
     type FixedSizeEncoder,
-    type ReadonlyUint8Array,
 } from '@solana/kit';
+import {
+    getSchemeSignatureDecoder,
+    getSchemeSignatureEncoder,
+    type SchemeSignature,
+    type SchemeSignatureArgs,
+} from '.';
 
-export type AuthoritySignature = { accountIndex: number; signature: ReadonlyUint8Array };
+export type AuthoritySignature = { accountIndex: number; signature: SchemeSignature };
 
-export type AuthoritySignatureArgs = AuthoritySignature;
+export type AuthoritySignatureArgs = { accountIndex: number; signature: SchemeSignatureArgs };
 
 export function getAuthoritySignatureEncoder(): FixedSizeEncoder<AuthoritySignatureArgs> {
     return getStructEncoder([
         ['accountIndex', getU8Encoder()],
-        ['signature', fixEncoderSize(getBytesEncoder(), 64)],
+        ['signature', getSchemeSignatureEncoder()],
     ]);
 }
 
 export function getAuthoritySignatureDecoder(): FixedSizeDecoder<AuthoritySignature> {
     return getStructDecoder([
         ['accountIndex', getU8Decoder()],
-        ['signature', fixDecoderSize(getBytesDecoder(), 64)],
+        ['signature', getSchemeSignatureDecoder()],
     ]);
 }
 

@@ -35,7 +35,7 @@ import {
     type ReadonlyUint8Array,
 } from '@solana/kit';
 import { resolveExecutionMessageAccounts } from '../../hooked';
-import { ED25519_PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS } from '../programs';
+import { PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS } from '../programs';
 import {
     getAuthoritySignatureDecoder,
     getAuthoritySignatureEncoder,
@@ -50,7 +50,7 @@ export function getExecuteDiscriminatorBytes(): ReadonlyUint8Array {
 }
 
 export type ExecuteInstruction<
-    TProgram extends string = typeof ED25519_PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS,
+    TProgram extends string = typeof PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS,
     TRemainingAccounts extends readonly AccountMeta<string>[] = [],
 > = Instruction<TProgram> & InstructionWithData<ReadonlyUint8Array> & InstructionWithAccounts<TRemainingAccounts>;
 
@@ -148,14 +148,12 @@ export type ExecuteInput = {
     accountKeys: ExecuteInstructionExtraArgs['accountKeys'];
 };
 
-export function getExecuteInstruction<
-    TProgramAddress extends Address = typeof ED25519_PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS,
->(
+export function getExecuteInstruction<TProgramAddress extends Address = typeof PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS>(
     input: ExecuteInput,
     config?: { programAddress?: TProgramAddress | { readonly address: TProgramAddress } },
 ): ExecuteInstruction<TProgramAddress> {
     // Program address.
-    const programAddressInput = config?.programAddress ?? ED25519_PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS;
+    const programAddressInput = config?.programAddress ?? PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS;
     const programAddress = typeof programAddressInput === 'string' ? programAddressInput : programAddressInput.address;
 
     // Original args.
@@ -174,7 +172,7 @@ export function getExecuteInstruction<
     } as ExecuteInstruction<TProgramAddress>);
 }
 
-export type ParsedExecuteInstruction<TProgram extends string = typeof ED25519_PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS> = {
+export type ParsedExecuteInstruction<TProgram extends string = typeof PROGRAMMATIC_SIGNER_PROGRAM_ADDRESS> = {
     programAddress: Address<TProgram>;
     data: ExecuteInstructionData;
 };
