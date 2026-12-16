@@ -1,12 +1,17 @@
 #[cfg(feature = "codama")]
 use codama_macros::{CodamaInstructions, CodamaType};
 use {
-    crate::schemes::{SchemeSignature, ed25519},
     alloc::vec::Vec,
+    core::{marker::PhantomData, mem::MaybeUninit},
     solana_hash::Hash,
     solana_message::{MessageHeader, compiled_instruction::CompiledInstruction},
     solana_program_error::ProgramError,
-    wincode::{SchemaRead, SchemaWrite, containers},
+    wincode::{
+        ReadResult, SchemaRead, SchemaWrite, WriteError, WriteResult,
+        config::ConfigCore,
+        containers,
+        io::{Reader, Writer},
+    },
 };
 #[cfg(feature = "client")]
 use {
@@ -20,29 +25,81 @@ use {
 /// Index of a required signer in `message.account_keys[..num_required_signatures]`.
 pub type AccountIndex = u8;
 
+/// Index of a verifier program among the accounts appended after the message accounts in
+/// [`Instruction::Execute`].
+pub type VerifierIndex = u8;
+
 /// An offchain signature from an authority over the execution message in [`Instruction::Execute`].
 ///
-/// Authorizes the authority's [`ProgrammaticSigner`](crate::pda::ProgrammaticSigner) PDA (or acts
-/// as an offchain approval on the authority's signer slot) without forwarding a relay transaction
-/// signature on the authority itself.
+/// Authorizes the authority's [`ProgrammaticSigner`](crate::pda::ProgrammaticSigner) PDA derived
+/// under the verifier program (or acts as an offchain approval on the authority's signer slot)
+/// without forwarding a relay transaction signature on the authority itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, SchemaRead, SchemaWrite)]
 #[cfg_attr(feature = "codama", derive(CodamaType))]
 pub struct AuthoritySignature<'a> {
     /// Index of the signing authority in `message.account_keys[..num_required_signatures]`.
     #[cfg_attr(feature = "codama", codama(type = number(u8)))]
     pub account_index: AccountIndex,
-    /// Offchain signature over the serialized `v1::Message`.
-    pub signature: SchemeSignature<'a>,
+    /// Index of the verifier program that checks `signature`, among the verifier accounts.
+    #[cfg_attr(feature = "codama", codama(type = number(u8)))]
+    pub verifier_index: VerifierIndex,
+    /// Offchain signature over the serialized `v1::Message`, opaque to this program and passed
+    /// as-is to the verifier.
+    #[wincode(with = "U16PrefixedBytes<'a>")]
+    #[cfg_attr(feature = "codama", codama(type = size_prefix(bytes, number(u16))))]
+    pub signature: &'a [u8],
 }
 
 impl<'a> AuthoritySignature<'a> {
-    /// Creates an Ed25519 [`AuthoritySignature`].
+    /// Creates an [`AuthoritySignature`].
     #[inline(always)]
-    pub const fn ed25519(account_index: AccountIndex, signature: &'a ed25519::Signature) -> Self {
+    pub const fn new(
+        account_index: AccountIndex,
+        verifier_index: VerifierIndex,
+        signature: &'a [u8],
+    ) -> Self {
         Self {
             account_index,
-            signature: SchemeSignature::Ed25519(signature),
+            verifier_index,
+            signature,
         }
+    }
+}
+
+/// Borrowed bytes with a `u16` little-endian length prefix.
+pub struct U16PrefixedBytes<'a>(PhantomData<&'a [u8]>);
+
+// SAFETY: `size_of` returns exactly the number of bytes `write` writes, and `TYPE_META` is the
+// default `Dynamic`.
+unsafe impl<'a, C: ConfigCore> SchemaWrite<C> for U16PrefixedBytes<'a> {
+    type Src = &'a [u8];
+
+    #[inline]
+    fn size_of(src: &Self::Src) -> WriteResult<usize> {
+        src.len()
+            .checked_add(size_of::<u16>())
+            .ok_or(WriteError::Custom("byte length overflows usize"))
+    }
+
+    #[inline]
+    fn write(mut writer: impl Writer, src: &Self::Src) -> WriteResult<()> {
+        let len = u16::try_from(src.len())
+            .map_err(|_| WriteError::Custom("byte length exceeds u16::MAX"))?;
+        writer.write(&len.to_le_bytes())?;
+        writer.write(src)?;
+        Ok(())
+    }
+}
+
+// SAFETY: `read` initializes `dst` on success, and `TYPE_META` is the default `Dynamic`.
+unsafe impl<'de, C: ConfigCore> SchemaRead<'de, C> for U16PrefixedBytes<'de> {
+    type Dst = &'de [u8];
+
+    #[inline]
+    fn read(mut reader: impl Reader<'de>, dst: &mut MaybeUninit<Self::Dst>) -> ReadResult<()> {
+        let len = u16::from_le_bytes(reader.take_array()?);
+        dst.write(reader.take_borrowed(usize::from(len))?);
+        Ok(())
     }
 }
 
@@ -186,9 +243,10 @@ pub enum Instruction<'a> {
     /// network fee. The offline signers never have to sign the outer transaction.
     ///
     /// Onchain, this instruction:
-    /// 1. Rebuilds the signed `v1::Message` from the instruction accounts (so public keys are not
+    /// 1. Rebuilds the signed `v1::Message` from the message accounts (so public keys are not
     ///    duplicated in instruction data).
-    /// 2. Verifies each signature against that message.
+    /// 2. Verifies each signature against that message by invoking its verifier program (see
+    ///    [`crate::verifier`]).
     /// 3. Consumes and advances the nonce account in `instructions[0]` so the message cannot be
     ///    replayed.
     /// 4. Invokes `instructions[1..]` via CPI, signing as each verified
@@ -208,6 +266,9 @@ pub enum Instruction<'a> {
     ///
     /// Accounts:
     /// - Every account in `v1::Message::account_keys`, in header order.
+    /// - `num_verifiers` verifier programs, referenced by [`AuthoritySignature::verifier_index`].
+    ///   They are not part of the signed message: each authority commits to its verifier through
+    ///   the address of its [`ProgrammaticSigner`](crate::pda::ProgrammaticSigner).
     #[cfg_attr(
         feature = "codama",
         codama(display(intent = "Execute pre-signed instructions"))
@@ -228,6 +289,13 @@ pub enum Instruction<'a> {
             codama(display(label = "Relay signers"))
         )]
         relay_signers: Vec<AccountIndex>,
+        /// Number of verifier program accounts appended after the message accounts.
+        #[cfg_attr(
+            feature = "codama",
+            codama(type = number(u8)),
+            codama(display(label = "Verifier programs"))
+        )]
+        num_verifiers: u8,
         #[cfg_attr(
             feature = "codama",
             codama(type = struct(
@@ -394,12 +462,18 @@ pub fn consume_nonce(
 /// instruction stay read-only to avoid unnecessary write locks on the outer transaction.
 ///
 /// Accounts whose index appears in `relay_signers` are marked `is_signer = true`, and all other
-/// accounts start with `is_signer = false`.
+/// accounts start with `is_signer = false`. `verifiers` are appended read-only after the message
+/// accounts, in the order [`AuthoritySignature::verifier_index`] refers to them.
+///
+/// # Panics
+///
+/// Panics if there are more than `u8::MAX` verifiers.
 #[cfg(feature = "client")]
 pub fn execute(
     program_id: &Address,
     signatures: Vec<AuthoritySignature<'_>>,
     relay_signers: Vec<AccountIndex>,
+    verifiers: &[Address],
     message: &v1::Message,
 ) -> SolanaInstruction {
     // `instructions[0]` is `ConsumeNonce`, whose second account is the nonce account
@@ -429,6 +503,11 @@ pub fn execute(
                         .is_maybe_writable_with_reserved_addresses(index, None::<&BTreeSet<_>>),
             }
         })
+        .chain(
+            verifiers
+                .iter()
+                .map(|verifier| AccountMeta::new_readonly(*verifier, false)),
+        )
         .collect();
 
     SolanaInstruction::new_with_wincode(
@@ -436,6 +515,7 @@ pub fn execute(
         &Instruction::Execute {
             signatures,
             relay_signers,
+            num_verifiers: u8::try_from(verifiers.len()).expect("at most u8::MAX verifiers"),
             header: message.header,
             expected_nonce: message.lifetime_specifier,
             instructions: message.instructions.clone(),
@@ -448,7 +528,6 @@ pub fn execute(
 mod tests {
     use {
         super::{AuthoritySignature, Instruction, is_allowed_self_instruction},
-        crate::schemes::{SchemeSignature, ed25519},
         alloc::vec,
         solana_hash::Hash,
         solana_message::{MessageHeader, compiled_instruction::CompiledInstruction},
@@ -459,16 +538,11 @@ mod tests {
     fn sample_execute() -> Instruction<'static> {
         Instruction::Execute {
             signatures: vec![
-                AuthoritySignature {
-                    account_index: 1,
-                    signature: SchemeSignature::Ed25519(&[7; 64]),
-                },
-                AuthoritySignature {
-                    account_index: 2,
-                    signature: SchemeSignature::Ed25519(&[9; 64]),
-                },
+                AuthoritySignature::new(1, 0, &[7; 64]),
+                AuthoritySignature::new(2, 1, &[9; 3]),
             ],
             relay_signers: vec![2],
+            num_verifiers: 2,
             header: MessageHeader {
                 num_required_signatures: 3,
                 num_readonly_signed_accounts: 1,
@@ -485,19 +559,26 @@ mod tests {
 
     #[test]
     fn authority_signature_round_trip() {
-        let sig = AuthoritySignature {
-            account_index: 2,
-            signature: SchemeSignature::Ed25519(&[7; 64]),
-        };
+        let sig = AuthoritySignature::new(2, 1, &[7; 64]);
 
         let bytes = wincode::serialize(&sig).unwrap();
-        assert_eq!(bytes.len(), 2 + ed25519::SIGNATURE_LEN);
-        assert_eq!(bytes[0], 2);
-        assert_eq!(bytes[1], 0);
+        assert_eq!(&bytes[..4], &[2, 1, 64, 0]);
+        assert_eq!(&bytes[4..], &[7; 64]);
         assert_eq!(
             wincode::deserialize_exact::<AuthoritySignature<'_>>(&bytes).unwrap(),
             sig
         );
+    }
+
+    #[test]
+    fn authority_signature_rejects_truncated_signature() {
+        assert!(wincode::deserialize_exact::<AuthoritySignature<'_>>(&[2, 1, 64, 0, 7]).is_err());
+    }
+
+    #[test]
+    fn authority_signature_rejects_oversized_signature() {
+        let signature = [0; u16::MAX as usize + 1];
+        assert!(wincode::serialize(&AuthoritySignature::new(0, 0, &signature)).is_err());
     }
 
     #[test_case(Instruction::InitializeNonce, 0; "initialize")]

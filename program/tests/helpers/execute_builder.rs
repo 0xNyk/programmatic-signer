@@ -1,5 +1,7 @@
 use {
-    crate::helpers::common::{decode_state, init_mollusk, initialize_nonce_account},
+    crate::helpers::common::{
+        CLONED_ED25519_VERIFIER_ID, decode_state, init_mollusk, initialize_nonce_account,
+    },
     mollusk_svm::{
         Mollusk,
         result::{Check, InstructionResult},
@@ -83,6 +85,7 @@ pub struct ExecuteBuilder<'a> {
     signatures_mutations: Vec<SignaturesMutation>,
     relay_signers: Vec<Address>,
     relay_signers_mutations: Vec<RelaySignersMutation>,
+    verifier: Address,
     execute_ix_mutations: Vec<IxMutation>,
     account_overrides: Vec<(Address, Account)>,
     checks: Vec<Check<'a>>,
@@ -103,6 +106,7 @@ impl Default for ExecuteBuilder<'_> {
             signatures_mutations: vec![],
             relay_signers: vec![],
             relay_signers_mutations: vec![],
+            verifier: ED25519_VERIFIER_ID,
             execute_ix_mutations: vec![],
             account_overrides: vec![],
             checks: vec![],
@@ -111,6 +115,13 @@ impl Default for ExecuteBuilder<'_> {
 }
 
 impl<'a> ExecuteBuilder<'a> {
+    /// Sets the verifier program that checks every signature and namespaces the default
+    /// programmatic signer.
+    pub fn verifier(mut self, verifier: Address) -> Self {
+        self.verifier = verifier;
+        self
+    }
+
     pub fn slot(mut self, slot: u64) -> Self {
         self.mollusk.sysvars.clock.slot = slot;
         self
@@ -248,6 +259,7 @@ impl<'a> ExecuteBuilder<'a> {
             signatures_mutations,
             relay_signers,
             relay_signers_mutations,
+            verifier,
             execute_ix_mutations,
             account_overrides,
             mut checks,
@@ -265,7 +277,7 @@ impl<'a> ExecuteBuilder<'a> {
             .map(Authority::pubkey)
             .collect::<Vec<_>>();
         let programmatic_signer =
-            ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority_pubkeys[0]);
+            ProgrammaticSigner::derive_address(&ID, &verifier, &authority_pubkeys[0]);
         let nonce_authority = nonce_authority.unwrap_or(programmatic_signer);
         let (nonce_address, initial_nonce_account) =
             nonce_account.unwrap_or_else(|| initialize_nonce_account(&mollusk, &nonce_authority));
@@ -297,11 +309,17 @@ impl<'a> ExecuteBuilder<'a> {
         let signatures = build_signatures(&message, &authorities, signatures_mutations);
         let borrowed_signatures = signatures
             .iter()
-            .map(|sig| AuthoritySignature::ed25519(sig.account_index, &sig.signature))
+            .map(|sig| AuthoritySignature::new(sig.account_index, 0, &sig.signature))
             .collect();
         let relay_signers = build_relay_signers(&message, &relay_signers, relay_signers_mutations);
 
-        let mut ix = execute(&ID, borrowed_signatures, relay_signers, &message);
+        let mut ix = execute(
+            &ID,
+            borrowed_signatures,
+            relay_signers,
+            &[verifier],
+            &message,
+        );
         for mutation in execute_ix_mutations {
             mutation(&mut ix);
         }
@@ -387,8 +405,8 @@ fn build_relay_signers(
 }
 
 /// Builds the Mollusk account list matching `ix.accounts`, pre-populating the primary
-/// programmatic signer, system program, `SlotHashes` sysvar, program account, nonce account, and
-/// any test overrides.
+/// programmatic signer, system program, `SlotHashes` sysvar, program and verifier accounts, nonce
+/// account, and any test overrides.
 fn resolve_accounts(
     mollusk: &Mollusk,
     ix: &Instruction,
@@ -404,6 +422,14 @@ fn resolve_accounts(
         (
             ID,
             mollusk_svm::program::create_program_account_loader_v3(&ID),
+        ),
+        (
+            ED25519_VERIFIER_ID,
+            mollusk_svm::program::create_program_account_loader_v3(&ED25519_VERIFIER_ID),
+        ),
+        (
+            CLONED_ED25519_VERIFIER_ID,
+            mollusk_svm::program::create_program_account_loader_v3(&CLONED_ED25519_VERIFIER_ID),
         ),
         (nonce_address, initial_nonce_account),
     ]);

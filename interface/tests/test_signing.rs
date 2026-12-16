@@ -172,7 +172,9 @@ fn sign_and_execute_builds_valid_execute_instruction() {
 
     let ix = sign_and_execute(&custom_program_id, &message, &[&authority]).unwrap();
     assert_eq!(ix.program_id, custom_program_id);
-    assert_eq!(ix.accounts.len(), message.account_keys.len());
+    // Message accounts, then the Ed25519 verifier program
+    assert_eq!(ix.accounts.len(), message.account_keys.len() + 1);
+    assert_eq!(ix.accounts.last().unwrap().pubkey, ED25519_VERIFIER_ID);
     assert!(ix.accounts.iter().all(|meta| !meta.is_signer));
 
     let expected_sig = *authority.sign_message(&message.serialize()).as_array();
@@ -181,15 +183,17 @@ fn sign_and_execute_builds_valid_execute_instruction() {
         Instruction::Execute {
             signatures,
             relay_signers,
+            num_verifiers,
             header,
             expected_nonce,
             instructions,
         } => {
             assert_eq!(
                 signatures,
-                vec![AuthoritySignature::ed25519(1, &expected_sig)]
+                vec![AuthoritySignature::new(1, 0, &expected_sig)]
             );
             assert!(relay_signers.is_empty());
+            assert_eq!(num_verifiers, 1);
             assert_eq!(header, message.header);
             assert_eq!(expected_nonce, message.lifetime_specifier);
             assert_eq!(instructions, message.instructions);

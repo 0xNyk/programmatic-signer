@@ -3,6 +3,7 @@ use {
     crate::{
         instruction::{AccountIndex, AuthoritySignature, execute},
         message::validate_execution_message,
+        verifier::ED25519_VERIFIER_ID,
     },
     alloc::{string::ToString, vec::Vec},
     solana_address::Address,
@@ -65,7 +66,7 @@ pub fn sign_execution_message<S: Signers + ?Sized>(
 }
 
 /// Signs `message` with `signers` and builds the corresponding onchain `Execute` instruction with
-/// no relay signers.
+/// no relay signers, verified by the Ed25519 verifier program.
 ///
 /// For messages that also require relay transaction signers, call [`sign_execution_message`] and
 /// pass the result to [`execute`].
@@ -78,7 +79,13 @@ pub fn sign_and_execute<S: Signers + ?Sized>(
     let signatures = sign_execution_message(program_id, message, signers)?;
     let borrowed = signatures
         .iter()
-        .map(|(account_index, signature)| AuthoritySignature::ed25519(*account_index, signature))
+        .map(|(account_index, signature)| AuthoritySignature::new(*account_index, 0, signature))
         .collect();
-    Ok(execute(program_id, borrowed, Vec::new(), message))
+    Ok(execute(
+        program_id,
+        borrowed,
+        Vec::new(),
+        &[ED25519_VERIFIER_ID],
+        message,
+    ))
 }

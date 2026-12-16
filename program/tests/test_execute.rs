@@ -2,7 +2,9 @@ pub mod helpers;
 
 use {
     helpers::{
-        common::{decode_state, init_mollusk, initialize_nonce_account},
+        common::{
+            CLONED_ED25519_VERIFIER_ID, decode_state, init_mollusk, initialize_nonce_account,
+        },
         execute_builder::{
             DEFAULT_TRANSFER_LAMPORTS, ExecuteBuilder, TestSignature, ed25519_signature,
             funded_account,
@@ -42,12 +44,12 @@ use {
 #[test_case(|ix| ix.data.push(0); "trailing byte")]
 #[test_case(|ix| ix.data[1] = u8::MAX; "overrunning signatures length")]
 #[test_case(|ix| {
-    // Execute layout: [discriminator=3, sigs_len=1, account_index, scheme_tag, ...]
+    // Execute layout: [discriminator=3, sigs_len=1, account_index, verifier_index, sig_len (u16), ...]
     assert_eq!(ix.data[0], 3);
     assert_eq!(ix.data[1], 1);
-    assert_eq!(ix.data[3], 0);
-    ix.data[3] = u8::MAX;
-}; "unknown scheme signature tag")]
+    assert_eq!(&ix.data[4..6], &64u16.to_le_bytes());
+    ix.data[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+}; "overrunning signature length")]
 fn rejects_malformed_execute_instruction_data(mutate: fn(&mut SolanaInstruction)) {
     ExecuteBuilder::default()
         .mutate_execute_ix(mutate)
@@ -88,9 +90,11 @@ fn rejects_dropped_outer_account() {
 fn rejects_duplicate_message_addresses() {
     ExecuteBuilder::default()
         .mutate_execute_ix(|ix| {
+            // Insert before the trailing verifier account so the duplicate lands in the message
             let duplicate = ix.accounts[0].pubkey;
+            let message_end = ix.accounts.len() - 1;
             ix.accounts
-                .push(AccountMeta::new_readonly(duplicate, false));
+                .insert(message_end, AccountMeta::new_readonly(duplicate, false));
         })
         .check_err(Error::InvalidMessage)
         .execute();
@@ -100,9 +104,13 @@ fn rejects_duplicate_message_addresses() {
 fn rejects_more_than_max_message_addresses() {
     ExecuteBuilder::default()
         .mutate_execute_ix(|ix| {
-            while ix.accounts.len() <= usize::from(v1::MAX_ADDRESSES) {
-                ix.accounts
-                    .push(AccountMeta::new_readonly(Address::new_unique(), false));
+            // Insert before the trailing verifier account so the extras land in the message
+            while ix.accounts.len() - 1 <= usize::from(v1::MAX_ADDRESSES) {
+                let message_end = ix.accounts.len() - 1;
+                ix.accounts.insert(
+                    message_end,
+                    AccountMeta::new_readonly(Address::new_unique(), false),
+                );
             }
         })
         .check_err(Error::InvalidMessage)
@@ -845,6 +853,10 @@ fn executes_multi_authority_transfers_via_sign_and_execute() {
             ID,
             mollusk_svm::program::create_program_account_loader_v3(&ID),
         ),
+        (
+            ED25519_VERIFIER_ID,
+            mollusk_svm::program::create_program_account_loader_v3(&ED25519_VERIFIER_ID),
+        ),
         mollusk_svm::program::keyed_account_for_system_program(),
     ];
     let result = mollusk.process_and_validate_instruction(&ix, &accounts, &[Check::success()]);
@@ -1284,4 +1296,58 @@ fn executes_presigned_chain_and_cancellation_invalidates_successor() {
         .relay_signer(eoa_nonce_authority)
         .execute();
     assert_eq!(res_2.account(&recipient_2).lamports, 2_000_000);
+}
+
+#[test]
+fn rejects_out_of_range_verifier_index() {
+    ExecuteBuilder::default()
+        .mutate_execute_ix(|ix| {
+            // Execute layout: [discriminator=3, sigs_len=1, account_index, verifier_index, ...]
+            assert_eq!(ix.data[3], 0);
+            ix.data[3] = 1;
+        })
+        .check_err(Error::InvalidAccountIndex)
+        .execute();
+}
+
+#[test]
+fn rejects_programmatic_signer_program_as_verifier() {
+    // Self-CPI is allowed by the runtime, so `Verify` data would otherwise be parsed as one of the
+    // program's own instructions
+    ExecuteBuilder::default()
+        .mutate_execute_ix(|ix| {
+            let verifier = ix.accounts.last_mut().unwrap();
+            assert_eq!(verifier.pubkey, ED25519_VERIFIER_ID);
+            verifier.pubkey = ID;
+        })
+        .check_err(ProgramError::IncorrectProgramId)
+        .execute();
+}
+
+#[test]
+fn other_verifier_only_promotes_its_own_programmatic_signer() {
+    // The same Ed25519 code deployed under another program ID accepts the signature and promotes
+    // the PDA derived under that program ID
+    let authority = Keypair::new();
+    let result = ExecuteBuilder::default()
+        .authority(&authority)
+        .verifier(CLONED_ED25519_VERIFIER_ID)
+        .execute();
+    assert_eq!(
+        result.programmatic_signer,
+        ProgrammaticSigner::derive_address(&ID, &CLONED_ED25519_VERIFIER_ID, &authority.pubkey())
+    );
+
+    // It cannot promote the PDA derived under the Ed25519 verifier
+    let ed25519_signer =
+        ProgrammaticSigner::derive_address(&ID, &ED25519_VERIFIER_ID, &authority.pubkey());
+    let recipient = Address::new_unique();
+    ExecuteBuilder::default()
+        .authority(&authority)
+        .verifier(CLONED_ED25519_VERIFIER_ID)
+        .nonce_authority(ed25519_signer)
+        .funded_account(ed25519_signer)
+        .payload_ix(transfer(&ed25519_signer, &recipient, 1_000_000))
+        .check_err(ProgramError::MissingRequiredSignature)
+        .execute();
 }

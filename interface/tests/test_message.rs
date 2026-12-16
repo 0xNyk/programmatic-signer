@@ -254,8 +254,9 @@ fn upgrades_unreferenced_authority_to_keep_payload_pda_readonly() {
     // instruction uses it
     let outer_ix = execute(
         &program_id,
-        vec![AuthoritySignature::ed25519(0, &[1u8; 64])],
+        vec![AuthoritySignature::new(0, 0, &[1u8; 64])],
         vec![],
+        &[ED25519_VERIFIER_ID],
         &message,
     );
     let meta = |key: Address| outer_ix.accounts.iter().find(|m| m.pubkey == key).unwrap();
@@ -568,18 +569,24 @@ fn execute_builds_instruction_from_message_and_sets_relay_signers() {
 
     // `pda` is at index 0, `authority` is at index 1 and also listed as a relay signer
     let raw_sig = [42u8; 64];
-    let signatures = vec![AuthoritySignature::ed25519(1, &raw_sig)];
+    let signatures = vec![AuthoritySignature::new(1, 0, &raw_sig)];
     let relay_signers = vec![1];
     let outer_ix = execute(
         &program_id,
         signatures.clone(),
         relay_signers.clone(),
+        &[ED25519_VERIFIER_ID],
         &message,
     );
 
     assert_eq!(outer_ix.program_id, program_id);
+    // Message accounts come first, then the verifier programs
     let account_pubkeys: Vec<_> = outer_ix.accounts.iter().map(|m| m.pubkey).collect();
-    assert_eq!(account_pubkeys, message.account_keys);
+    let (message_pubkeys, verifier_pubkeys) = account_pubkeys.split_at(message.account_keys.len());
+    assert_eq!(message_pubkeys, message.account_keys);
+    assert_eq!(verifier_pubkeys, [ED25519_VERIFIER_ID]);
+    let verifier_meta = outer_ix.accounts.last().unwrap();
+    assert!(!verifier_meta.is_signer && !verifier_meta.is_writable);
 
     // Listed relay signers start with `is_signer = true`, while all other accounts start false
     let meta = |key: Address| outer_ix.accounts.iter().find(|m| m.pubkey == key).unwrap();
@@ -601,6 +608,7 @@ fn execute_builds_instruction_from_message_and_sets_relay_signers() {
         ProgramInstruction::Execute {
             signatures,
             relay_signers,
+            num_verifiers: 1,
             header: message.header,
             expected_nonce,
             instructions: message.instructions,
@@ -808,7 +816,7 @@ fn rejects_invalid_execution_message(
             ProgrammaticSigner::derive_address(program_id, &ED25519_VERIFIER_ID, &inner_authority);
         let inner_msg =
             sample_execution_message(program_id, other_nonce, &inner_pda, &inner_authority, &[]);
-        execute(program_id, vec![], vec![], &inner_msg)
+        execute(program_id, vec![], vec![], &[], &inner_msg)
     };
     "nested execute"
 )]

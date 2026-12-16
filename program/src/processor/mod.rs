@@ -26,12 +26,14 @@ pub fn process_instruction(
         Instruction::Execute {
             signatures,
             relay_signers,
+            num_verifiers,
             header,
             expected_nonce,
             instructions,
         } => process_execute(
             program_id,
             accounts,
+            num_verifiers,
             header,
             expected_nonce,
             instructions,
