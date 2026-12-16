@@ -5,4 +5,3 @@ extern crate alloc;
 
 mod entrypoint;
 mod processor;
-mod schemes;

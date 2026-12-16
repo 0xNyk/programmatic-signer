@@ -10287,7 +10287,6 @@ dependencies = [
 name = "spl-programmatic-signer-program"
 version = "0.1.0"
 dependencies = [
- "brine-ed25519",
  "mollusk-svm",
  "pinocchio",
  "solana-account",

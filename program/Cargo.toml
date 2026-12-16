@@ -18,7 +18,6 @@ program-id = "PgSigCFDRvhwqYKf7zxFeyKX3uk3u3Q8wPifH3HqQFJ"
 workspace = true
 
 [dependencies]
-brine-ed25519 = { workspace = true }
 pinocchio = { workspace = true, features = ["alloc", "cpi"] }
 solana-hash = { workspace = true, features = ["copy"] }
 solana-message = { workspace = true, features = ["wincode"] }
