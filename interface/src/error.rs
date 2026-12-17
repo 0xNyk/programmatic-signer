@@ -82,12 +82,6 @@ pub enum Error {
         )
     )]
     InvalidAccountIndex = 8,
-    /// An authority signature failed verification.
-    #[cfg_attr(
-        feature = "codama",
-        codama(error(message = "An authority signature failed verification"))
-    )]
-    InvalidSignature = 9,
 }
 
 impl From<Error> for ProgramError {

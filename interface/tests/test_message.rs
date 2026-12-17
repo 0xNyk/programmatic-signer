@@ -4,10 +4,13 @@ use {
     solana_instruction::{AccountMeta, Instruction},
     solana_message::v1::{self, MessageError},
     solana_system_interface::instruction::transfer,
-    spl_programmatic_signer_core::{
-        instruction::{AuthoritySignature, Instruction as CoreInstruction, consume_nonce, execute},
+    spl_programmatic_signer_interface::{
+        instruction::{
+            AuthoritySignature, Instruction as ProgramInstruction, consume_nonce, execute,
+        },
         message::{ExecutionMessageError, cancellation_message, execution_message},
         pda::ProgrammaticSigner,
+        schemes::ed25519::VERIFIER_ID,
     },
     std::collections::BTreeSet,
     test_case::test_case,
@@ -21,7 +24,7 @@ fn unique_addresses(count: usize) -> Vec<Address> {
 fn builds_transfer_message_with_pda_at_index_zero_and_cold_key_readonly() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, &VERIFIER_ID, &authority);
     let nonce_account = Address::new_unique();
     let recipient = Address::new_unique();
     let expected_nonce = Hash::new_from_array([7; 32]);
@@ -68,7 +71,7 @@ fn builds_transfer_message_with_pda_at_index_zero_and_cold_key_readonly() {
 fn supports_empty_payload_for_pda_nonce_cancellation() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, &VERIFIER_ID, &authority);
     let nonce_account = Address::new_unique();
     let expected_nonce = Hash::new_from_array([9; 32]);
 
@@ -93,7 +96,7 @@ fn supports_empty_payload_for_pda_nonce_cancellation() {
 fn keeps_readonly_nonce_authority_when_another_signer_is_writable() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, &VERIFIER_ID, &authority);
     let nonce_account = Address::new_unique();
     let eoa_nonce_authority = Address::new_unique();
     let recipient = Address::new_unique();
@@ -127,7 +130,7 @@ fn keeps_readonly_nonce_authority_when_another_signer_is_writable() {
 fn avoids_invoked_program_at_index_zero() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, &VERIFIER_ID, &authority);
     let nonce_account = Address::new_unique();
     let target_program = Address::new_unique();
 
@@ -197,7 +200,7 @@ fn avoids_invoked_program_at_index_zero() {
 fn upgrades_unreferenced_authority_to_keep_payload_pda_readonly() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, &VERIFIER_ID, &authority);
     let nonce_account = Address::new_unique();
     let token_program = Address::new_unique();
     let source_ata = Address::new_unique();
@@ -232,13 +235,11 @@ fn upgrades_unreferenced_authority_to_keep_payload_pda_readonly() {
 
     // Outer `Execute` instruction skips write lock on `authority` at index 0 since no payload
     // instruction uses it
-    let outer_ix = execute::<u8>(
+    let outer_ix = execute(
         &program_id,
-        vec![AuthoritySignature {
-            account_index: 0,
-            signature: 1,
-        }],
+        vec![AuthoritySignature::new(0, 0, &[1u8; 64])],
         vec![],
+        &[VERIFIER_ID],
         &message,
     );
     let meta = |key: Address| outer_ix.accounts.iter().find(|m| m.pubkey == key).unwrap();
@@ -253,7 +254,7 @@ fn upgrades_unreferenced_authority_to_keep_payload_pda_readonly() {
 fn rejects_all_readonly_signers_when_every_signer_is_in_payload() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, &VERIFIER_ID, &authority);
     let nonce_account = Address::new_unique();
     let target_program = Address::new_unique();
     let target_account = Address::new_unique();
@@ -307,7 +308,7 @@ fn rejects_all_readonly_signers_when_every_signer_is_in_payload() {
 fn deduplicates_accounts_and_merges_privileges_across_instructions() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, &VERIFIER_ID, &authority);
     let nonce_account = Address::new_unique();
     let target_program = Address::new_unique();
     let ro_then_rw = Address::new_unique();
@@ -533,7 +534,7 @@ fn rejects_too_many_account_keys(excess: usize) {
 fn execute_builds_instruction_from_message_and_sets_relay_signers() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, &VERIFIER_ID, &authority);
     let nonce_account = Address::new_unique();
     let recipient = Address::new_unique();
     let expected_nonce = Hash::new_from_array([11; 32]);
@@ -550,21 +551,25 @@ fn execute_builds_instruction_from_message_and_sets_relay_signers() {
     .unwrap();
 
     // `pda` is at index 0, `authority` is at index 1 and also listed as a relay signer
-    let signatures = vec![AuthoritySignature {
-        account_index: 1,
-        signature: [42u8; 64],
-    }];
+    let raw_sig = [42u8; 64];
+    let signatures = vec![AuthoritySignature::new(1, 0, &raw_sig)];
     let relay_signers = vec![1];
     let outer_ix = execute(
         &program_id,
         signatures.clone(),
         relay_signers.clone(),
+        &[VERIFIER_ID],
         &message,
     );
 
     assert_eq!(outer_ix.program_id, program_id);
+    // Message accounts come first, then the verifier programs
     let account_pubkeys: Vec<_> = outer_ix.accounts.iter().map(|m| m.pubkey).collect();
-    assert_eq!(account_pubkeys, message.account_keys);
+    let (message_pubkeys, verifier_pubkeys) = account_pubkeys.split_at(message.account_keys.len());
+    assert_eq!(message_pubkeys, message.account_keys);
+    assert_eq!(verifier_pubkeys, [VERIFIER_ID]);
+    let verifier_meta = outer_ix.accounts.last().unwrap();
+    assert!(!verifier_meta.is_signer && !verifier_meta.is_writable);
 
     // Listed relay signers start with `is_signer = true`, while all other accounts start false
     let meta = |key: Address| outer_ix.accounts.iter().find(|m| m.pubkey == key).unwrap();
@@ -580,12 +585,13 @@ fn execute_builds_instruction_from_message_and_sets_relay_signers() {
     assert!(!meta(program_id).is_writable);
 
     // Wire data round-trips back to the exact signatures, relay signers, header, nonce, and instructions
-    let decoded = CoreInstruction::<[u8; 64]>::try_from_bytes(&outer_ix.data).unwrap();
+    let decoded = ProgramInstruction::try_from_bytes(&outer_ix.data).unwrap();
     assert_eq!(
         decoded,
-        CoreInstruction::Execute {
+        ProgramInstruction::Execute {
             signatures,
             relay_signers,
+            num_verifiers: 1,
             header: message.header,
             expected_nonce,
             instructions: message.instructions,
@@ -597,7 +603,7 @@ fn execute_builds_instruction_from_message_and_sets_relay_signers() {
 fn cancellation_message_includes_readonly_salt_and_changes_serialized_bytes() {
     let program_id = Address::new_unique();
     let authority = Address::new_unique();
-    let pda = ProgrammaticSigner::derive_address(&program_id, &authority);
+    let pda = ProgrammaticSigner::derive_address(&program_id, &VERIFIER_ID, &authority);
     let nonce_account = Address::new_unique();
     let expected_nonce = Hash::new_from_array([9; 32]);
     let salt_a = Hash::new_from_array([1; 32]);

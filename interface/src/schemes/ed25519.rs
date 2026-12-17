@@ -1,22 +1,34 @@
+use solana_address::address;
+#[cfg(feature = "client")]
 use {
-    crate::{
-        id,
-        instruction::{AuthoritySignature, Instruction},
-    },
+    crate::instruction::{AccountIndex, AuthoritySignature, Instruction, execute},
     alloc::{string::ToString, vec::Vec},
+    solana_address::Address,
     solana_instruction::Instruction as SolanaInstruction,
     solana_message::v1,
     solana_signer::{SignerError, signers::Signers},
-    spl_programmatic_signer_core::instruction::execute,
 };
 
-/// Signs `message` with `signers`, returning one [`AuthoritySignature`] per signer indexed into
-/// `message.account_keys[..num_required_signatures]` and ordered by `account_index`.
+/// Program ID of the Ed25519 verifier program, which checks Ed25519 authority signatures. It is
+/// also a seed of their programmatic signers.
+pub const VERIFIER_ID: solana_address::Address =
+    address!("Ed2551919x5ABczVoRKdw3VBzC1N6mnkgxgQWCcheMS6");
+
+/// Byte length of an Ed25519 signature.
+pub const SIGNATURE_LEN: usize = 64;
+
+/// 64-byte Ed25519 signature.
+pub type Signature = [u8; SIGNATURE_LEN];
+
+/// Signs `message` with `signers`, returning one `(account_index, signature)` pair per signer
+/// indexed into `message.account_keys[..num_required_signatures]` and ordered by `account_index`.
+#[cfg(feature = "client")]
 pub fn sign_execution_message<S: Signers + ?Sized>(
+    program_id: &Address,
     message: &v1::Message,
     signers: &S,
-) -> Result<Vec<AuthoritySignature>, SignerError> {
-    validate_execution_message(message)?;
+) -> Result<Vec<(AccountIndex, Signature)>, SignerError> {
+    validate_execution_message(program_id, message)?;
 
     let required = message.header.num_required_signatures;
     let expected_keys = &message.account_keys[..usize::from(required)];
@@ -47,30 +59,43 @@ pub fn sign_execution_message<S: Signers + ?Sized>(
     let mut signatures = positions
         .into_iter()
         .zip(raw_signatures)
-        .map(|(account_index, signature)| AuthoritySignature {
-            account_index,
-            signature,
-        })
+        .map(|(account_index, signature)| (account_index, *signature.as_array()))
         .collect::<Vec<_>>();
-    signatures.sort_unstable_by_key(|entry| entry.account_index);
+    signatures.sort_unstable_by_key(|(account_index, _)| *account_index);
 
     Ok(signatures)
 }
 
 /// Signs `message` with `signers` and builds the corresponding onchain `Execute` instruction with
-/// no relay signers.
+/// no relay signers, verified by the Ed25519 verifier program ([`VERIFIER_ID`]).
 ///
 /// For messages that also require relay transaction signers, call [`sign_execution_message`] and
-/// pass the result to [`spl_programmatic_signer_core::instruction::execute`].
+/// pass the result to [`execute`].
+#[cfg(feature = "client")]
 pub fn sign_and_execute<S: Signers + ?Sized>(
+    program_id: &Address,
     message: &v1::Message,
     signers: &S,
 ) -> Result<SolanaInstruction, SignerError> {
-    let signatures = sign_execution_message(message, signers)?;
-    Ok(execute(&id(), signatures, Vec::new(), message))
+    let signatures = sign_execution_message(program_id, message, signers)?;
+    let borrowed = signatures
+        .iter()
+        .map(|(account_index, signature)| AuthoritySignature::new(*account_index, 0, signature))
+        .collect();
+    Ok(execute(
+        program_id,
+        borrowed,
+        Vec::new(),
+        &[VERIFIER_ID],
+        message,
+    ))
 }
 
-fn validate_execution_message(message: &v1::Message) -> Result<(), SignerError> {
+#[cfg(feature = "client")]
+fn validate_execution_message(
+    program_id: &Address,
+    message: &v1::Message,
+) -> Result<(), SignerError> {
     message
         .validate()
         .map_err(|_| SignerError::InvalidInput("invalid execution message".to_string()))?;
@@ -93,7 +118,7 @@ fn validate_execution_message(message: &v1::Message) -> Result<(), SignerError> 
         && message
             .account_keys
             .get(usize::from(consume_ix.program_id_index))
-            == Some(&id())
+            == Some(program_id)
         && matches!(
             Instruction::try_from_bytes(&consume_ix.data),
             Ok(Instruction::ConsumeNonce)
