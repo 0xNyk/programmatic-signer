@@ -5,6 +5,7 @@ use {
     clap::Args,
     serde::Serialize,
     solana_address::Address,
+    spl_programmatic_signer_interface::schemes::ed25519,
     std::fmt,
 };
 
@@ -27,6 +28,7 @@ pub(crate) fn run(command: AddressCommand, output: OutputFormat) -> Result<Strin
         authority: command.authority.to_string(),
         programmatic_signer: programmatic_signer.to_string(),
         signer_program: signer_program.to_string(),
+        verifier_program: ed25519::VERIFIER_ID.to_string(),
     })
 }
 
@@ -36,6 +38,7 @@ struct AddressOutput {
     authority: String,
     programmatic_signer: String,
     signer_program: String,
+    verifier_program: String,
 }
 
 impl fmt::Display for AddressOutput {
@@ -67,6 +70,7 @@ mod tests {
                 "authority": authority.to_string(),
                 "programmaticSigner": expected,
                 "signerProgram": spl_programmatic_signer_interface::id().to_string(),
+                "verifierProgram": ed25519::VERIFIER_ID.to_string(),
             })
         );
     }
