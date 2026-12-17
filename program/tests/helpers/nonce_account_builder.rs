@@ -1,6 +1,9 @@
 use {
-    crate::helpers::common::MOCK_PROGRAM_ID, solana_account::Account, solana_address::Address,
-    solana_hash::Hash, solana_rent::Rent, spl_programmatic_signer_core::state::Nonce,
+    solana_account::Account,
+    solana_address::Address,
+    solana_hash::Hash,
+    solana_rent::Rent,
+    spl_programmatic_signer_interface::{ID, state::Nonce},
 };
 
 pub struct NonceAccountBuilder {
@@ -14,7 +17,7 @@ impl Default for NonceAccountBuilder {
     fn default() -> Self {
         Self {
             key: Address::from([1; 32]),
-            owner: MOCK_PROGRAM_ID,
+            owner: ID,
             lamports: None,
             data: None,
         }
@@ -52,11 +55,11 @@ impl NonceAccountBuilder {
         recent_slot_hash: &Hash,
         initialize_slot: u64,
     ) -> Self {
-        let state = Nonce {
-            nonce: Nonce::derive_initial_nonce(&MOCK_PROGRAM_ID, &self.key, recent_slot_hash),
+        let state = Nonce::new(
+            Nonce::derive_initial_nonce(&ID, &self.key, recent_slot_hash),
             authority,
-            initialize_slot: initialize_slot.into(),
-        };
+            initialize_slot,
+        );
         self.data = Some(wincode::serialize(&state).unwrap());
         self
     }
