@@ -1,27 +1,23 @@
 use {
-    crate::{
-        error::Error,
-        instruction::{AccountIndex, AuthoritySignature, Instruction, is_allowed_self_instruction},
-        pda::ProgrammaticSigner,
-        scheme::SignatureScheme,
-        state::Nonce,
-    },
     alloc::{collections::BTreeSet, vec::Vec},
     pinocchio::{
         AccountView, Address, ProgramResult,
-        cpi::{CpiAccount, Seed, Signer, invoke_signed_unchecked},
+        cpi::{CpiAccount, Seed, Signer, invoke, invoke_signed_unchecked},
         error::ProgramError,
         instruction::{InstructionAccount, InstructionView},
     },
     solana_hash::Hash,
     solana_message::{MessageHeader, compiled_instruction::CompiledInstruction, v1},
     solana_sha256_hasher::hash,
+    spl_programmatic_signer_interface::{
+        error::Error,
+        instruction::{AccountIndex, AuthoritySignature},
+        message::validate_execution_message,
+        pda::ProgrammaticSigner,
+        state::Nonce,
+    },
+    spl_programmatic_signer_verifier_interface::{SIGNATURE_LEN_PREFIX, write_verify},
 };
-
-struct ConsumeNonceIndices {
-    authority: usize,
-    nonce_account: usize,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum VerifiedSigner {
@@ -32,6 +28,7 @@ enum VerifiedSigner {
     /// Programmatic signer backed by its authority's message signature.
     Programmatic {
         authority_index: AccountIndex,
+        verifier: Address,
         bump: u8,
     },
 }
@@ -52,20 +49,23 @@ impl VerifiedSigners {
     fn programmatic_seeds<'a>(
         &'a self,
         accounts: &'a [AccountView],
-    ) -> Vec<(AccountIndex, [Seed<'a>; 3])> {
+    ) -> Vec<(AccountIndex, [Seed<'a>; 4])> {
         self.0
             .iter()
             .enumerate()
             .filter_map(|(account_index, signer)| match signer {
                 VerifiedSigner::Programmatic {
                     authority_index,
+                    verifier,
                     bump,
                 } => Some((
                     AccountIndex::try_from(account_index).ok()?,
                     ProgrammaticSigner::signer_seeds(
+                        verifier,
                         accounts[usize::from(*authority_index)].address(),
                         bump,
-                    ),
+                    )
+                    .map(Seed::from),
                 )),
                 VerifiedSigner::Message | VerifiedSigner::Relay => None,
             })
@@ -73,28 +73,40 @@ impl VerifiedSigners {
     }
 }
 
-/// Processes [`crate::instruction::Instruction::Execute`], verifying message signatures with `S`.
+/// Processes [`Instruction::Execute`](spl_programmatic_signer_interface::instruction::Instruction::Execute), verifying offchain authority message signatures.
 #[inline(never)]
-pub fn process_execute<S: SignatureScheme>(
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors the fields of `Instruction::Execute`"
+)]
+pub fn process_execute(
     program_id: &Address,
     accounts: &mut [AccountView],
+    num_verifiers: u8,
     header: MessageHeader,
     expected_nonce: Hash,
     instructions: Vec<CompiledInstruction>,
-    signatures: &[AuthoritySignature<S::Signature>],
+    signatures: &[AuthoritySignature<'_>],
     relay_signers: &[AccountIndex],
 ) -> ProgramResult {
-    let message = rebuild_and_validate_message(accounts, header, expected_nonce, instructions)?;
-    let [consume_ix, rest @ ..] = message.instructions.as_slice() else {
+    // Verifier programs are appended after the message accounts and are not part of the signed
+    // message. Each authority commits to its verifier through its programmatic signer's address.
+    let message_len = accounts
+        .len()
+        .checked_sub(usize::from(num_verifiers))
+        .ok_or(ProgramError::NotEnoughAccountKeys)?;
+    let (accounts, verifiers) = accounts.split_at_mut(message_len);
+
+    let message = rebuild_message(accounts, header, expected_nonce, instructions);
+    let consume = validate_execution_message(program_id, &message).map_err(Error::from)?;
+    let [_, rest @ ..] = message.instructions.as_slice() else {
         return Err(Error::InvalidConsumeNonceInstruction.into());
     };
-    let consume = parse_consume_nonce::<S>(program_id, &message, consume_ix)?;
 
-    validate_self_invocations(consume_ix.program_id_index, rest)?;
     validate_nonce_account(
         program_id,
-        &accounts[consume.nonce_account],
-        accounts[consume.authority].address(),
+        &accounts[consume.nonce_account_index],
+        accounts[consume.nonce_authority_index].address(),
         &expected_nonce,
     )?;
 
@@ -102,9 +114,10 @@ pub fn process_execute<S: SignatureScheme>(
     // the nonce or running inner instructions.
     let signer_accounts = &accounts[..usize::from(message.header.num_required_signatures)];
     let message_bytes = message.serialize();
-    let signers = verify_signers::<S>(
+    let signers = verify_signers(
         program_id,
         signer_accounts,
+        verifiers,
         signatures,
         relay_signers,
         &message_bytes,
@@ -114,7 +127,7 @@ pub fn process_execute<S: SignatureScheme>(
     // require runtime signer privilege. Therefore, we prevent message-only signers from serving
     // as nonce authorities so callers don't use a nonce account they can't later withdraw from
     // or close via Execute.
-    if !signers.can_sign_cpi(consume.authority) {
+    if !signers.can_sign_cpi(consume.nonce_authority_index) {
         return Err(ProgramError::MissingRequiredSignature);
     }
 
@@ -122,75 +135,27 @@ pub fn process_execute<S: SignatureScheme>(
     // nonce account
     advance_nonce(
         program_id,
-        &mut accounts[consume.nonce_account],
+        &mut accounts[consume.nonce_account_index],
         &hash(&message_bytes),
     )?;
 
     invoke_instructions(accounts, &message, rest, &signers)
 }
 
-fn rebuild_and_validate_message(
+fn rebuild_message(
     accounts: &[AccountView],
     header: MessageHeader,
     expected_nonce: Hash,
     instructions: Vec<CompiledInstruction>,
-) -> Result<v1::Message, ProgramError> {
+) -> v1::Message {
     let account_keys = accounts.iter().map(|account| *account.address()).collect();
-    let message = v1::Message::new(
+    v1::Message::new(
         header,
         v1::TransactionConfig::default(),
         expected_nonce,
         account_keys,
         instructions,
-    );
-
-    // Ensures valid headers, in-bounds account indices, and unique keys for later indexing
-    message.validate().map_err(|_| Error::InvalidMessage)?;
-    Ok(message)
-}
-
-fn parse_consume_nonce<S: SignatureScheme>(
-    program_id: &Address,
-    message: &v1::Message,
-    consume_ix: &CompiledInstruction,
-) -> Result<ConsumeNonceIndices, ProgramError> {
-    let [authority_idx, nonce_account_idx] = consume_ix.accounts.as_slice() else {
-        return Err(Error::InvalidConsumeNonceInstruction.into());
-    };
-    let authority = usize::from(*authority_idx);
-    let nonce_account = usize::from(*nonce_account_idx);
-
-    let is_valid = message
-        .account_keys
-        .get(usize::from(consume_ix.program_id_index))
-        == Some(program_id)
-        && matches!(
-            Instruction::<S::Signature>::try_from_bytes(&consume_ix.data),
-            Ok(Instruction::ConsumeNonce)
-        )
-        && message.is_signer(authority)
-        && message.is_maybe_writable_with_reserved_addresses(nonce_account, None::<&BTreeSet<_>>);
-
-    if !is_valid {
-        return Err(Error::InvalidConsumeNonceInstruction.into());
-    }
-
-    Ok(ConsumeNonceIndices {
-        authority,
-        nonce_account,
-    })
-}
-
-fn validate_self_invocations(
-    self_program_index: u8,
-    instructions: &[CompiledInstruction],
-) -> ProgramResult {
-    for ix in instructions {
-        if ix.program_id_index == self_program_index && !is_allowed_self_instruction(&ix.data) {
-            return Err(Error::DisallowedSelfInvocation.into());
-        }
-    }
-    Ok(())
+    )
 }
 
 fn validate_nonce_account(
@@ -215,15 +180,31 @@ fn validate_nonce_account(
 
 /// Verifies that every required signer in `signer_accounts` is covered by a message signature,
 /// a relay signer (`relay_signers`), or a derived programmatic signer.
+///
+/// Each message signature is checked by invoking its verifier program from `verifiers` (see
+/// [`spl_programmatic_signer_verifier_interface`]).
 #[inline(never)]
-fn verify_signers<S: SignatureScheme>(
+fn verify_signers(
     program_id: &Address,
     signer_accounts: &[AccountView],
-    signatures: &[AuthoritySignature<S::Signature>],
+    verifiers: &[AccountView],
+    signatures: &[AuthoritySignature<'_>],
     relay_signers: &[AccountIndex],
     message_bytes: &[u8],
 ) -> Result<VerifiedSigners, ProgramError> {
-    let mut verified: Vec<Option<VerifiedSigner>> = vec![None; signer_accounts.len()];
+    let mut verified = vec![None; signer_accounts.len()];
+
+    // Reuse one `Verify` data buffer across signatures to stay within the 32 KB bump heap
+    let max_signature_len = signatures
+        .iter()
+        .map(|sig| sig.signature.len())
+        .max()
+        .unwrap_or_default();
+    let mut verify_data = Vec::with_capacity(
+        SIGNATURE_LEN_PREFIX
+            .saturating_add(max_signature_len)
+            .saturating_add(message_bytes.len()),
+    );
 
     // Verify message signatures and mark each authority (plus its programmatic signer, if present)
     for sig in signatures {
@@ -235,7 +216,17 @@ fn verify_signers<S: SignatureScheme>(
         if verified[index].is_some() {
             return Err(Error::InvalidAccountIndex.into());
         }
-        S::verify(account, &sig.signature, message_bytes)?;
+        let Some(verifier) = verifiers.get(usize::from(sig.verifier_index)) else {
+            return Err(Error::InvalidAccountIndex.into());
+        };
+        invoke_verifier(
+            program_id,
+            verifier,
+            account,
+            sig.signature,
+            message_bytes,
+            &mut verify_data,
+        )?;
         verified[index] = Some(VerifiedSigner::Message);
 
         // Skip PDA derivation once every required signer is already verified
@@ -243,9 +234,11 @@ fn verify_signers<S: SignatureScheme>(
             continue;
         }
 
-        // Only message signatures allow the program to sign for a programmatic signer
+        // Only message signatures allow the program to sign for a programmatic signer, and only
+        // for the one derived under the verifier that accepted the signature
+        let verifier = *verifier.address();
         let (programmatic_address, bump) =
-            ProgrammaticSigner::derive_address_and_bump(program_id, account.address());
+            ProgrammaticSigner::derive_address_and_bump(program_id, &verifier, account.address());
         if let Some((_, entry)) =
             signer_accounts
                 .iter()
@@ -256,6 +249,7 @@ fn verify_signers<S: SignatureScheme>(
         {
             *entry = Some(VerifiedSigner::Programmatic {
                 authority_index: sig.account_index,
+                verifier,
                 bump,
             });
         }
@@ -290,6 +284,35 @@ fn verify_signers<S: SignatureScheme>(
     Ok(VerifiedSigners(signers))
 }
 
+/// Invokes `verifier`'s `Verify` for `signature` by `authority` over `message_bytes`, failing
+/// unless the verifier accepts it.
+///
+/// The authority is passed read-only and without signer privilege, even when it also signed the
+/// outer transaction as a relay signer, so the verifier can never act on its behalf.
+fn invoke_verifier(
+    program_id: &Address,
+    verifier: &AccountView,
+    authority: &AccountView,
+    signature: &[u8],
+    message_bytes: &[u8],
+    verify_data: &mut Vec<u8>,
+) -> ProgramResult {
+    // Self-CPI is allowed by the runtime, so `Verify` data would otherwise be parsed as one of
+    // this program's own instructions
+    if verifier.address() == program_id {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+
+    write_verify(signature, message_bytes, verify_data)
+        .map_err(|_| ProgramError::InvalidInstructionData)?;
+    let instruction = InstructionView {
+        program_id: verifier.address(),
+        accounts: &[InstructionAccount::readonly(authority.address())],
+        data: verify_data,
+    };
+    invoke(&instruction, &[authority])
+}
+
 fn advance_nonce(
     program_id: &Address,
     nonce_account: &mut AccountView,
@@ -298,12 +321,13 @@ fn advance_nonce(
     let nonce_address = *nonce_account.address();
     let mut nonce_data = nonce_account.try_borrow_mut()?;
     let state = Nonce::view_mut(&mut nonce_data).map_err(|_| Error::InvalidNonceAccount)?;
-    state.nonce = state.derive_execute_nonce(program_id, &nonce_address, message_hash);
+    state.nonce =
+        Nonce::derive_execute_nonce(program_id, &nonce_address, &state.nonce, message_hash);
     Ok(())
 }
 
 /// Executes each inner instruction via CPI, restricting writable flags to `message`
-/// and signer flags to `cpi_signers`.
+/// and signer flags to `signers`.
 fn invoke_instructions(
     accounts: &[AccountView],
     message: &v1::Message,

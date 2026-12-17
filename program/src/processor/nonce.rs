@@ -1,11 +1,14 @@
 use {
-    crate::{error::Error, state::Nonce},
     pinocchio::{
         AccountView, Address, ProgramResult,
         error::ProgramError,
         sysvars::{Sysvar, clock::Clock, rent::Rent, slot_hashes::SlotHashes},
     },
     solana_hash::Hash,
+    spl_programmatic_signer_interface::{
+        error::Error,
+        state::{AccountDiscriminator, Nonce},
+    },
 };
 
 /// Reads the most recent hash from the `SlotHashes` sysvar.
@@ -31,7 +34,7 @@ pub fn process_initialize_nonce(
         return Err(ProgramError::NotEnoughAccountKeys);
     };
 
-    // Caller must ensure account is pre-created with authority set to the program
+    // Caller must ensure account is pre-created with owner set to the program
     if !nonce_account.owned_by(program_id) {
         return Err(ProgramError::IllegalOwner);
     }
@@ -41,7 +44,7 @@ pub fn process_initialize_nonce(
     let state = Nonce::view_maybe_uninitialized_mut(&mut data)
         .map_err(|_| ProgramError::InvalidAccountData)?;
 
-    // Initialization requires zeroed state
+    // Reject already-initialized accounts
     if state.is_initialized() {
         return Err(ProgramError::AccountAlreadyInitialized);
     }
@@ -58,11 +61,7 @@ pub fn process_initialize_nonce(
     let initialize_slot = Clock::get()?.slot;
 
     // Write the initialized state into the account
-    *state = Nonce {
-        nonce: initial_nonce,
-        authority: authority.address().into(),
-        initialize_slot: initialize_slot.into(),
-    };
+    *state = Nonce::new(initial_nonce, authority.address().into(), initialize_slot);
 
     Ok(())
 }
@@ -77,7 +76,7 @@ pub enum WithdrawAmount {
 
 /// Withdraws lamports, closing the nonce account when its full balance is withdrawn.
 ///
-/// An initialized nonce account requires its stored authority to sign. Any other
+/// An initialized nonce account requires its stored authority to sign. An uninitialized
 /// program-owned account can only be withdrawn from with the nonce account's own signature, so they can be recovered.
 #[inline(never)]
 pub fn process_withdraw_nonce(
@@ -105,7 +104,10 @@ pub fn process_withdraw_nonce(
             Some(u64::from(state.initialize_slot))
         }
         Err(_) => {
-            if authority.address() != nonce_account.address() {
+            // Let the account's own keypair recover an uninitialized account of any size.
+            if authority.address() != nonce_account.address()
+                || !AccountDiscriminator::is_uninitialized(&data)
+            {
                 return Err(Error::InvalidNonceAccount.into());
             }
             None
