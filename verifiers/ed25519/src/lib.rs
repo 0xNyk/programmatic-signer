@@ -39,16 +39,7 @@ fn process_instruction(
         .try_into()
         .map_err(|_| ProgramError::InvalidInstructionData)?;
 
-    verify(authority, signature, message)
-}
-
-/// Verifies an Ed25519 `signature` by `authority` over `message_bytes`.
-fn verify(
-    authority: &AccountView,
-    signature: &[u8; SIGNATURE_LEN],
-    message_bytes: &[u8],
-) -> ProgramResult {
     // The Ed25519 public key is the authority's address, so the account itself is not read
-    brine_ed25519::verify_strict(authority.address(), signature, &[message_bytes])
+    brine_ed25519::verify_strict(authority.address(), signature, &[message])
         .map_err(|_| ProgramError::MissingRequiredSignature)
 }
