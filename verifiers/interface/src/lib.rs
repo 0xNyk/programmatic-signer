@@ -5,7 +5,8 @@
 //! signature is valid) or fails the transaction.
 //!
 //! ```text
-//! Verify:  data:     0 (u8) || signature_len (u16 LE) || signature || message
+//! Verify:  data:     0 (u8) || signature_len (u16 LE) || signature
+//!                    || message_len (u16 LE) || message
 //!          accounts: [authority (read-only, not a signer)]
 //! ```
 //!
@@ -15,6 +16,11 @@
 //! - The authority's address is part of its programmatic signer's seeds, together with the
 //!   program ID of the verifier. A verifier can therefore only authorize programmatic signers
 //!   derived under its own program ID, and only for the authority it was given.
+//!
+//! Instruction tags `0..=127` are reserved for instructions defined by this interface, so it can
+//! grow (for example, a `Verify` with wider length prefixes). Tags from [`FIRST_VERIFIER_TAG`]
+//! up are free for instructions specific to one verifier (such as registering an identity),
+//! which `Execute` never invokes.
 //!
 //! A verifier must:
 //!
@@ -27,8 +33,7 @@
 //!   - A key carried in `signature` requires checking that the authority's address commits to it
 //!     (for example, that the address is derived from the key's hash).
 //! - Write nothing. The programmatic signer program ignores return data.
-//! - Treat tags other than `0` as its own instructions (such as registering an identity), which
-//!   `Execute` never invokes.
+//! - Reject reserved tags it does not implement, rather than treating them as its own.
 //!
 //! The programmatic signer program never passes itself as a verifier and never grants the
 //! authority signer privilege, even if it signed the outer transaction.
@@ -36,51 +41,61 @@
 
 extern crate alloc;
 
-use {alloc::vec::Vec, core::fmt};
+mod u16_prefixed_bytes;
+
+pub use u16_prefixed_bytes::U16PrefixedBytes;
+use {
+    alloc::vec::Vec,
+    core::fmt,
+    wincode::{SchemaRead, SchemaWrite},
+};
 
 /// Instruction tag of `Verify`.
 pub const VERIFY_TAG: u8 = 0;
 
-/// Byte length of the `signature_len` prefix in `Verify` data.
-pub const SIGNATURE_LEN_PREFIX: usize = core::mem::size_of::<u16>();
+/// First instruction tag a verifier may use for its own instructions. Tags below it are reserved
+/// for this interface.
+pub const FIRST_VERIFIER_TAG: u8 = 128;
+
+/// Byte length of `Verify` data apart from the signature and message: the tag and both `u16`
+/// length prefixes.
+pub const VERIFY_OVERHEAD: usize = size_of::<u8>() + 2 * size_of::<u16>();
 
 /// A parsed verifier instruction defined by this interface.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, SchemaRead, SchemaWrite)]
+#[wincode(tag_encoding = "u8")]
 pub enum VerifierInstruction<'a> {
     /// Checks `signature` by `accounts[0]` over `message`.
+    #[wincode(tag = 0)]
     Verify {
         /// Signature in the scheme-specific encoding the verifier expects.
+        #[wincode(with = "U16PrefixedBytes<'a>")]
         signature: &'a [u8],
         /// Serialized `v1::Message` the signature is over.
+        #[wincode(with = "U16PrefixedBytes<'a>")]
         message: &'a [u8],
     },
 }
 
 impl<'a> VerifierInstruction<'a> {
-    /// Parses instruction data, returning `None` for malformed data or a tag this interface does
-    /// not define (which a verifier may use for its own instructions).
+    /// Parses instruction data, returning `None` for malformed data, trailing bytes, or a tag
+    /// this interface does not define.
     pub fn parse(data: &'a [u8]) -> Option<Self> {
-        let (&tag, rest) = data.split_first()?;
-        if tag != VERIFY_TAG {
-            return None;
-        }
-        let (len, rest) = rest.split_first_chunk::<SIGNATURE_LEN_PREFIX>()?;
-        let (signature, message) = rest.split_at_checked(usize::from(u16::from_le_bytes(*len)))?;
-        Some(Self::Verify { signature, message })
+        wincode::deserialize_exact(data).ok()
     }
 }
 
-/// Error returned when a signature is longer than `u16::MAX` bytes.
+/// Error returned when a signature or message is longer than `u16::MAX` bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SignatureTooLong;
+pub struct VerifyDataTooLong;
 
-impl fmt::Display for SignatureTooLong {
+impl fmt::Display for VerifyDataTooLong {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("signature is longer than u16::MAX bytes")
+        f.write_str("signature or message is longer than u16::MAX bytes")
     }
 }
 
-impl core::error::Error for SignatureTooLong {}
+impl core::error::Error for VerifyDataTooLong {}
 
 /// Writes `Verify` data for `signature` over `message` into `out`, replacing its contents.
 ///
@@ -90,20 +105,22 @@ pub fn write_verify(
     signature: &[u8],
     message: &[u8],
     out: &mut Vec<u8>,
-) -> Result<(), SignatureTooLong> {
-    let len = u16::try_from(signature.len()).map_err(|_| SignatureTooLong)?;
+) -> Result<(), VerifyDataTooLong> {
     out.clear();
-    out.push(VERIFY_TAG);
-    out.extend_from_slice(&len.to_le_bytes());
-    out.extend_from_slice(signature);
-    out.extend_from_slice(message);
-    Ok(())
+    wincode::serialize_into(
+        &mut *out,
+        &VerifierInstruction::Verify { signature, message },
+    )
+    .map_err(|_| VerifyDataTooLong)
 }
 
 #[cfg(test)]
 mod tests {
     use {
-        super::{SignatureTooLong, VERIFY_TAG, VerifierInstruction, write_verify},
+        super::{
+            FIRST_VERIFIER_TAG, VERIFY_OVERHEAD, VERIFY_TAG, VerifierInstruction,
+            VerifyDataTooLong, write_verify,
+        },
         alloc::vec::Vec,
         test_case::test_case,
     };
@@ -113,6 +130,8 @@ mod tests {
         let mut data = Vec::new();
         write_verify(&[7; 64], b"message", &mut data).unwrap();
         assert_eq!(&data[..3], &[VERIFY_TAG, 64, 0]);
+        assert_eq!(&data[67..69], &[7, 0]);
+        assert_eq!(data.len(), VERIFY_OVERHEAD + 64 + 7);
         assert_eq!(
             VerifierInstruction::parse(&data),
             Some(VerifierInstruction::Verify {
@@ -123,7 +142,7 @@ mod tests {
 
         let capacity = data.capacity();
         write_verify(&[1, 2], b"", &mut data).unwrap();
-        assert_eq!(data, [VERIFY_TAG, 2, 0, 1, 2]);
+        assert_eq!(data, [VERIFY_TAG, 2, 0, 1, 2, 0, 0]);
         assert_eq!(data.capacity(), capacity);
         assert_eq!(
             VerifierInstruction::parse(&data),
@@ -135,11 +154,16 @@ mod tests {
     }
 
     #[test_case(&[]; "empty")]
-    #[test_case(&[VERIFY_TAG]; "missing length")]
-    #[test_case(&[VERIFY_TAG, 1]; "truncated length")]
+    #[test_case(&[VERIFY_TAG]; "missing signature length")]
+    #[test_case(&[VERIFY_TAG, 1]; "truncated signature length")]
     #[test_case(&[VERIFY_TAG, 3, 0, 1, 2]; "truncated signature")]
-    #[test_case(&[1, 0, 0]; "other tag")]
-    #[test_case(&[u8::MAX, 0, 0]; "max tag")]
+    #[test_case(&[VERIFY_TAG, 0, 0]; "missing message length")]
+    #[test_case(&[VERIFY_TAG, 0, 0, 2, 0, 1]; "truncated message")]
+    #[test_case(&[VERIFY_TAG, 0, 0, 1, 0, 1, 2]; "trailing bytes")]
+    #[test_case(&[1, 0, 0, 0, 0]; "reserved tag")]
+    #[test_case(&[FIRST_VERIFIER_TAG - 1, 0, 0, 0, 0]; "last reserved tag")]
+    #[test_case(&[FIRST_VERIFIER_TAG, 0, 0, 0, 0]; "verifier tag")]
+    #[test_case(&[u8::MAX, 0, 0, 0, 0]; "max tag")]
     fn parse_rejects_malformed_or_unknown_data(data: &[u8]) {
         assert_eq!(VerifierInstruction::parse(data), None);
     }
@@ -149,7 +173,16 @@ mod tests {
         let signature = [0; u16::MAX as usize + 1];
         assert_eq!(
             write_verify(&signature, &[], &mut Vec::new()),
-            Err(SignatureTooLong)
+            Err(VerifyDataTooLong)
+        );
+    }
+
+    #[test]
+    fn write_rejects_oversized_message() {
+        let message = [0; u16::MAX as usize + 1];
+        assert_eq!(
+            write_verify(&[], &message, &mut Vec::new()),
+            Err(VerifyDataTooLong)
         );
     }
 }

@@ -10279,6 +10279,7 @@ dependencies = [
  "solana-signer",
  "solana-system-interface",
  "solana-zero-copy",
+ "spl-programmatic-signer-verifier-interface",
  "test-case",
  "wincode",
 ]
@@ -10312,6 +10313,7 @@ name = "spl-programmatic-signer-verifier-interface"
 version = "0.1.0"
 dependencies = [
  "test-case",
+ "wincode",
 ]
 
 [[package]]

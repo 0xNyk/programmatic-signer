@@ -16,7 +16,7 @@ use {
         pda::ProgrammaticSigner,
         state::Nonce,
     },
-    spl_programmatic_signer_verifier_interface::{SIGNATURE_LEN_PREFIX, write_verify},
+    spl_programmatic_signer_verifier_interface::{VERIFY_OVERHEAD, write_verify},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -202,7 +202,7 @@ fn verify_signers(
         .max()
         .unwrap_or_default();
     let mut verify_data = Vec::with_capacity(
-        SIGNATURE_LEN_PREFIX
+        VERIFY_OVERHEAD
             .saturating_add(max_signature_len)
             .saturating_add(message_bytes.len()),
     );

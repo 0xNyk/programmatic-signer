@@ -14,5 +14,8 @@ crate-type = ["rlib"]
 [lints]
 workspace = true
 
+[dependencies]
+wincode = { workspace = true, features = ["alloc", "derive"] }
+
 [dev-dependencies]
 test-case = { workspace = true }

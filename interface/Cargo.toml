@@ -39,6 +39,7 @@ solana-sdk-ids = { workspace = true, optional = true }
 solana-sha256-hasher = { workspace = true, features = ["sha2"] }
 solana-signer = { workspace = true, optional = true }
 solana-zero-copy = { workspace = true, features = ["wincode"] }
+spl-programmatic-signer-verifier-interface = { workspace = true }
 wincode = { workspace = true, features = ["alloc", "derive"] }
 
 [dev-dependencies]
