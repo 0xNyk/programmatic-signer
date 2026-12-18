@@ -1,11 +1,11 @@
 #[cfg(feature = "codama")]
 use codama_macros::{CodamaInstructions, CodamaType};
-pub use spl_programmatic_signer_verifier_interface::U16PrefixedBytes;
 use {
     alloc::vec::Vec,
     solana_hash::Hash,
     solana_message::{MessageHeader, compiled_instruction::CompiledInstruction},
     solana_program_error::ProgramError,
+    spl_programmatic_signer_verifier_interface::U16PrefixedBytes,
     wincode::{SchemaRead, SchemaWrite, containers},
 };
 #[cfg(feature = "client")]

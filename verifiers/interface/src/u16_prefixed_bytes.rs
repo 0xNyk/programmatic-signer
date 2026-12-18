@@ -11,6 +11,12 @@ use {
 ///
 /// Use as the schema for a `&[u8]` field with `#[wincode(with = "U16PrefixedBytes<'a>")]`.
 /// Writing (and sizing) bytes longer than `u16::MAX` fails.
+///
+/// `wincode` has no built-in schema for this. A plain `&[u8]` field borrows, but uses the length
+/// encoding of the whole config (a `u64` by default) rather than one chosen per field.
+/// `containers::Vec<u8, Len>` takes a custom length type, but decodes into an owned `Vec`.
+/// Verifiers built with `no_allocator!` (such as the Ed25519 verifier) cannot allocate, and the
+/// programmatic signer program has only a 32 KB bump heap.
 pub struct U16PrefixedBytes<'a>(PhantomData<&'a [u8]>);
 
 /// Length prefix of `src`, or an error if it does not fit in a `u16`.
