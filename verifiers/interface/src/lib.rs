@@ -7,10 +7,14 @@
 //! ```text
 //! Verify:  data:     0 (u8) || signature_len (u16 LE) || signature
 //!                    || message_len (u16 LE) || message
-//!          accounts: [authority (read-only, not a signer)]
+//!          accounts: [0]   authority (read-only, not a signer)
+//!                    [1..] verifier-specific accounts
 //! ```
 //!
 //! - `message` is the serialized `v1::Message` the authority signed.
+//! - `accounts[0]` is always the authority. Accounts after it are reserved for the verifier, for
+//!   example an account holding the authority's public key. `Execute` passes only the authority
+//!   today, and may pass more in a future version.
 //! - `signature` is opaque to the programmatic signer program and encoded however the scheme
 //!   needs. It may carry more than the signature itself, such as a mode byte or a public key.
 //! - The authority's address is part of its programmatic signer's seeds, together with the
@@ -28,10 +32,13 @@
 //!   authority's public key is its own business, but the key must be bound to the authority's
 //!   address:
 //!   - A key that fits in an address (such as Ed25519) can be the address itself.
-//!   - A key read from an account at the authority's address requires checking that the verifier
-//!     owns that account and that the identity it holds is complete.
+//!   - A key read from an account (the authority or one after it) requires checking that the
+//!     verifier owns that account, that it belongs to the authority (for example, that its address
+//!     is derived from the authority's), and that the identity it holds is complete.
 //!   - A key carried in `signature` requires checking that the authority's address commits to it
 //!     (for example, that the address is derived from the key's hash).
+//! - Accept accounts after the authority, ignoring any it does not use. Whoever submits the
+//!   transaction chooses them, so any it does use are untrusted until checked as above.
 //! - Write nothing. The programmatic signer program ignores return data.
 //! - Reject reserved tags it does not implement, rather than treating them as its own.
 //!

@@ -46,6 +46,18 @@ fn accepts_valid_signature() {
 }
 
 #[test]
+fn ignores_verifier_specific_accounts() {
+    // The interface reserves accounts after the authority for verifiers, so they must not break
+    // a verifier that does not use them
+    let mut instruction = signed(&Keypair::new(), MESSAGE);
+    instruction.accounts.extend([
+        AccountMeta::new_readonly(Address::new_unique(), false),
+        AccountMeta::new(Address::new_unique(), false),
+    ]);
+    run(&instruction, Check::success());
+}
+
+#[test]
 fn rejects_signature_over_other_message() {
     run(
         &signed(&Keypair::new(), b"other message"),
