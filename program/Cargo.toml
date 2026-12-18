@@ -33,6 +33,7 @@ solana-instruction = { workspace = true }
 solana-instruction-error = { workspace = true }
 solana-keypair = { workspace = true }
 solana-program-error = { workspace = true }
+solana-program-runtime = { workspace = true, features = ["agave-unstable-api"] }
 solana-rent = { workspace = true }
 solana-signer = { workspace = true }
 solana-system-interface = { workspace = true, features = ["wincode"] }

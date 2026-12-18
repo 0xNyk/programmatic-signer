@@ -1,6 +1,7 @@
 use {
     crate::helpers::common::{
-        CLONED_ED25519_VERIFIER_ID, decode_state, init_mollusk, initialize_nonce_account,
+        ACCEPT_ANY_VERIFIER_ID, ACCEPT_ANY_VERIFIER_NAME, CLONED_ED25519_VERIFIER_ID, decode_state,
+        init_mollusk, initialize_nonce_account,
     },
     mollusk_svm::{
         Mollusk,
@@ -429,6 +430,10 @@ fn resolve_accounts(
         (
             CLONED_ED25519_VERIFIER_ID,
             mollusk_svm::program::create_program_account_loader_v3(&CLONED_ED25519_VERIFIER_ID),
+        ),
+        mollusk_svm::program::create_keyed_account_for_builtin_program(
+            &ACCEPT_ANY_VERIFIER_ID,
+            ACCEPT_ANY_VERIFIER_NAME,
         ),
         (nonce_address, initial_nonce_account),
     ]);

@@ -10298,6 +10298,7 @@ dependencies = [
  "solana-keypair",
  "solana-message",
  "solana-program-error",
+ "solana-program-runtime",
  "solana-rent",
  "solana-sha256-hasher",
  "solana-signer",

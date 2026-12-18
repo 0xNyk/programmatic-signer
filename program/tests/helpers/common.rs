@@ -1,8 +1,11 @@
 use {
     crate::helpers::nonce_account_builder::NonceAccountBuilder,
-    mollusk_svm::Mollusk,
+    mollusk_svm::{Mollusk, program::Builtin},
     solana_account::Account,
     solana_address::Address,
+    solana_program_runtime::{
+        declare_process_instruction, solana_sbpf::program::BuiltinFunctionDefinition as _,
+    },
     spl_programmatic_signer_interface::{
         ID, instruction::initialize_nonce, schemes::ed25519, state::Nonce,
     },
@@ -12,10 +15,25 @@ use {
 /// than the one an authority's programmatic signer is derived under.
 pub const CLONED_ED25519_VERIFIER_ID: Address = Address::new_from_array([7; 32]);
 
+/// A hostile verifier that accepts every `Verify`, standing in for a malicious or broken verifier
+/// the relayer chooses. Registered as a builtin, so it needs no ELF.
+pub const ACCEPT_ANY_VERIFIER_ID: Address = Address::new_from_array([8; 32]);
+
+/// Name of [`ACCEPT_ANY_VERIFIER_ID`] in the program cache.
+pub const ACCEPT_ANY_VERIFIER_NAME: &str = "accept_any_verifier";
+
+// The runtime requires builtins to consume compute units
+declare_process_instruction!(AcceptAnyVerifier, 150, |_invoke_context| { Ok(()) });
+
 pub fn init_mollusk() -> Mollusk {
     let mut mollusk = Mollusk::new(&ID, "spl_programmatic_signer_program");
     mollusk.add_program(&ed25519::VERIFIER_ID, VERIFIER_PROGRAM_NAME);
     mollusk.add_program(&CLONED_ED25519_VERIFIER_ID, VERIFIER_PROGRAM_NAME);
+    mollusk.program_cache.add_builtin(Builtin {
+        program_id: ACCEPT_ANY_VERIFIER_ID,
+        name: ACCEPT_ANY_VERIFIER_NAME,
+        register_fn: AcceptAnyVerifier::register,
+    });
     mollusk
 }
 

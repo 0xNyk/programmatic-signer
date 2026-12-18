@@ -3,7 +3,8 @@ pub mod helpers;
 use {
     helpers::{
         common::{
-            CLONED_ED25519_VERIFIER_ID, decode_state, init_mollusk, initialize_nonce_account,
+            ACCEPT_ANY_VERIFIER_ID, CLONED_ED25519_VERIFIER_ID, decode_state, init_mollusk,
+            initialize_nonce_account,
         },
         execute_builder::{
             DEFAULT_TRANSFER_LAMPORTS, ExecuteBuilder, TestSignature, ed25519_signature,
@@ -937,9 +938,9 @@ fn verifies_authority_as_both_programmatic_and_relay_signer() {
 
 #[test]
 fn rejects_cosigner_signature_without_programmatic_signer() {
-    // The relayer chooses each signature's verifier, so a co-signer whose programmatic signer is not
-    // in the message isn't bound to any verifier and could be forged. Its signature is rejected even
-    // though it is valid.
+    // The relayer chooses each signature's verifier, so a co-signer whose programmatic signer is
+    // not in the message isn't bound to any verifier and could be forged. Its signature is
+    // rejected even though it is valid.
     let cosigner = Keypair::new();
     let authority = Keypair::new();
     let programmatic_signer =
@@ -1369,5 +1370,88 @@ fn other_verifier_only_promotes_its_own_programmatic_signer() {
         .funded_account(ed25519_signer)
         .payload_ix(transfer(&ed25519_signer, &recipient, 1_000_000))
         .check_err(Error::MissingProgrammaticSigner)
+        .execute();
+}
+
+/// Replaces every authority signature with zeros, so only a verifier that accepts anything can
+/// pass it.
+fn forge_signatures(_: &v1::Message, signatures: &mut Vec<TestSignature>) {
+    for signature in signatures {
+        signature.signature = [0; 64];
+    }
+}
+
+#[test]
+fn hostile_verifier_only_promotes_its_own_programmatic_signer() {
+    // A verifier that accepts anything can forge approval, but only for programmatic signers
+    // derived under its own program ID. Nobody holds assets there unless they chose that verifier.
+    let authority = Keypair::new();
+    let result = ExecuteBuilder::default()
+        .authority(&authority)
+        .verifier(ACCEPT_ANY_VERIFIER_ID)
+        .mutate_signatures(forge_signatures)
+        .execute();
+    assert_eq!(
+        result.programmatic_signer,
+        ProgrammaticSigner::derive_address(&ID, &ACCEPT_ANY_VERIFIER_ID, &authority.pubkey())
+    );
+    assert_eq!(
+        result.account(&result.recipient).lamports,
+        DEFAULT_TRANSFER_LAMPORTS
+    );
+}
+
+#[test]
+fn hostile_verifier_cannot_promote_ed25519_programmatic_signer() {
+    // The forged signature is accepted, but it only binds the PDA derived under the hostile
+    // verifier, which is not in the message
+    let authority = Keypair::new();
+    let ed25519_signer =
+        ProgrammaticSigner::derive_address(&ID, &ed25519::VERIFIER_ID, &authority.pubkey());
+    let recipient = Address::new_unique();
+    ExecuteBuilder::default()
+        .authority(&authority)
+        .verifier(ACCEPT_ANY_VERIFIER_ID)
+        .nonce_authority(ed25519_signer)
+        .funded_account(ed25519_signer)
+        .payload_ix(transfer(&ed25519_signer, &recipient, 1_000_000))
+        .mutate_signatures(forge_signatures)
+        .check_err(Error::MissingProgrammaticSigner)
+        .execute();
+}
+
+#[test]
+fn hostile_verifier_cannot_fill_cosigner_slot() {
+    // The co-signer has no programmatic signer under the hostile verifier, so its forged
+    // signature is rejected even though the authority's is accepted
+    let cosigner = Keypair::new();
+    let authority = Keypair::new();
+    let programmatic_signer =
+        ProgrammaticSigner::derive_address(&ID, &ACCEPT_ANY_VERIFIER_ID, &authority.pubkey());
+    let recipient = Address::new_unique();
+    ExecuteBuilder::default()
+        .authority(&authority)
+        .authority(&cosigner)
+        .verifier(ACCEPT_ANY_VERIFIER_ID)
+        .nonce_authority(programmatic_signer)
+        .funded_account(programmatic_signer)
+        .payload_ix(transfer(&programmatic_signer, &recipient, 1_000_000))
+        .mutate_signatures(forge_signatures)
+        .check_err(Error::MissingProgrammaticSigner)
+        .execute();
+}
+
+#[test]
+fn hostile_verifier_cannot_make_message_signer_nonce_authority() {
+    // The forged signature promotes the authority's programmatic signer, but the nonce authority
+    // is the authority's own key. That key is only verified as a message signer, which Execute
+    // can't sign CPIs for, so it can't be the nonce authority
+    let authority = Keypair::new();
+    ExecuteBuilder::default()
+        .authority(&authority)
+        .verifier(ACCEPT_ANY_VERIFIER_ID)
+        .nonce_authority(authority.pubkey())
+        .mutate_signatures(forge_signatures)
+        .check_err(ProgramError::MissingRequiredSignature)
         .execute();
 }
