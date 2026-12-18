@@ -32,8 +32,10 @@ pub type VerifierIndex = u8;
 /// An offchain signature from an authority over the execution message in [`Instruction::Execute`].
 ///
 /// Authorizes the authority's [`ProgrammaticSigner`](crate::pda::ProgrammaticSigner) PDA derived
-/// under the verifier program (or acts as an offchain approval on the authority's signer slot)
-/// without forwarding a relay transaction signature on the authority itself.
+/// under the verifier program, without forwarding a relay transaction signature on the authority
+/// itself. That PDA must be a signer in the execution message: its address is what binds the
+/// signature to its verifier, since the relayer chooses `verifier_index`. Signers without a
+/// programmatic signer in the message must sign the outer transaction as relay signers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, SchemaRead, SchemaWrite)]
 #[cfg_attr(feature = "codama", derive(CodamaType))]
 pub struct AuthoritySignature<'a> {
@@ -246,7 +248,8 @@ pub enum Instruction<'a> {
     /// 1. Rebuilds the signed `v1::Message` from the message accounts (so public keys are not
     ///    duplicated in instruction data).
     /// 2. Verifies each signature against that message by invoking its verifier program (see
-    ///    `spl-programmatic-signer-verifier-interface`).
+    ///    `spl-programmatic-signer-verifier-interface`). Each signature must authorize a
+    ///    [`ProgrammaticSigner`](crate::pda::ProgrammaticSigner) signer of the message.
     /// 3. Consumes and advances the nonce account in `instructions[0]` so the message cannot be
     ///    replayed.
     /// 4. Invokes `instructions[1..]` via CPI, signing as each verified

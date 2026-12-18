@@ -54,11 +54,10 @@ pub(super) struct SignCommand {
 
     /// Address that must approve the submission, such as a co-signing service, without the
     /// message referencing it. Repeat for each signer. It gets a signer slot on the execution
-    /// message, filled at submission by its relay transaction signature or its own signature over
-    /// the execution message. It must be on-curve, and must not be an --authority, the nonce
-    /// authority, the nonce account, the programmatic signer program, any account referenced by
-    /// the message, or an authority whose derived signer is the nonce authority or a signer on
-    /// the message.
+    /// message, filled at submission by its relay transaction signature. It must be on-curve, and
+    /// must not be an --authority, the nonce authority, the nonce account, the programmatic signer
+    /// program, any account referenced by the message, or an authority whose derived signer is the
+    /// nonce authority or a signer on the message.
     #[clap(long, value_name = "ADDRESS")]
     required_relay_signer: Vec<Address>,
 

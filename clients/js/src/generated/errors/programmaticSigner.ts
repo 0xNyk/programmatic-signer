@@ -24,6 +24,7 @@ export const PROGRAMMATIC_SIGNER_ERROR__INVALID_MESSAGE = 0x5; // 5
 export const PROGRAMMATIC_SIGNER_ERROR__INVALID_CONSUME_NONCE_INSTRUCTION = 0x6; // 6
 export const PROGRAMMATIC_SIGNER_ERROR__DISALLOWED_SELF_INVOCATION = 0x7; // 7
 export const PROGRAMMATIC_SIGNER_ERROR__INVALID_ACCOUNT_INDEX = 0x8; // 8
+export const PROGRAMMATIC_SIGNER_ERROR__MISSING_PROGRAMMATIC_SIGNER = 0x9; // 9
 
 export type ProgrammaticSignerError =
     | typeof PROGRAMMATIC_SIGNER_ERROR__AUTHORITY_MISMATCH
@@ -34,6 +35,7 @@ export type ProgrammaticSignerError =
     | typeof PROGRAMMATIC_SIGNER_ERROR__INVALID_CONSUME_NONCE_INSTRUCTION
     | typeof PROGRAMMATIC_SIGNER_ERROR__INVALID_MESSAGE
     | typeof PROGRAMMATIC_SIGNER_ERROR__INVALID_NONCE_ACCOUNT
+    | typeof PROGRAMMATIC_SIGNER_ERROR__MISSING_PROGRAMMATIC_SIGNER
     | typeof PROGRAMMATIC_SIGNER_ERROR__NONCE_MISMATCH;
 
 let programmaticSignerErrorMessages: Record<ProgrammaticSignerError, string> | undefined;
@@ -47,6 +49,7 @@ if (process.env['NODE_ENV'] !== 'production') {
         [PROGRAMMATIC_SIGNER_ERROR__INVALID_CONSUME_NONCE_INSTRUCTION]: `The first instruction of the execution message is not a valid nonce consumption marker`,
         [PROGRAMMATIC_SIGNER_ERROR__INVALID_MESSAGE]: `The execution message failed validation or contains duplicate keys`,
         [PROGRAMMATIC_SIGNER_ERROR__INVALID_NONCE_ACCOUNT]: `The nonce account is uninitialized or malformed`,
+        [PROGRAMMATIC_SIGNER_ERROR__MISSING_PROGRAMMATIC_SIGNER]: `An authority signature does not authorize a programmatic signer in the execution message`,
         [PROGRAMMATIC_SIGNER_ERROR__NONCE_MISMATCH]: `The stored nonce does not match the nonce supplied by the caller`,
     };
 }

@@ -4,8 +4,9 @@ use {
     crate::{
         instruction::{AccountIndex, AuthoritySignature, execute},
         message::validate_execution_message,
+        pda::ProgrammaticSigner,
     },
-    alloc::{string::ToString, vec::Vec},
+    alloc::{format, string::ToString, vec::Vec},
     solana_address::Address,
     solana_instruction::Instruction as SolanaInstruction,
     solana_message::v1,
@@ -48,6 +49,16 @@ pub fn sign_execution_message<S: Signers + ?Sized>(
         };
         if positions.contains(&position) {
             return Err(SignerError::InvalidInput("duplicate signer".to_string()));
+        }
+        // `Execute` only accepts offchain signatures that authorize a programmatic signer in the
+        // message. Other signers must sign the outer transaction as relay signers.
+        let programmatic_signer =
+            ProgrammaticSigner::derive_address(program_id, &VERIFIER_ID, pubkey);
+        if !expected_keys.contains(&programmatic_signer) {
+            return Err(SignerError::InvalidInput(format!(
+                "{pubkey} has no programmatic signer in the message, so it must sign the relay \
+                 transaction instead"
+            )));
         }
         positions.push(position);
     }

@@ -572,7 +572,7 @@ fn rejects_pda_derived_without_ed25519_verifier(derive_pda: fn(&Address) -> Addr
         .nonce_authority(other_pda)
         .funded_account(other_pda)
         .payload_ixs(vec![])
-        .check_err(ProgramError::MissingRequiredSignature)
+        .check_err(Error::MissingProgrammaticSigner)
         .execute();
 }
 
@@ -936,17 +936,38 @@ fn verifies_authority_as_both_programmatic_and_relay_signer() {
 }
 
 #[test]
-fn allows_message_cosigner_before_programmatic_authority() {
+fn rejects_cosigner_signature_without_programmatic_signer() {
+    // The relayer chooses each signature's verifier, so a co-signer whose programmatic signer is not
+    // in the message isn't bound to any verifier and could be forged. Its signature is rejected even
+    // though it is valid.
     let cosigner = Keypair::new();
     let authority = Keypair::new();
     let programmatic_signer =
         ProgrammaticSigner::derive_address(&ID, &ed25519::VERIFIER_ID, &authority.pubkey());
     let recipient = Address::new_unique();
 
-    // Cosigner appears first without a programmatic signer, proving `verify_signers` continues
-    // past it to match `authority`'s programmatic signer
-    let result = ExecuteBuilder::default()
+    ExecuteBuilder::default()
         .authority(&cosigner)
+        .authority(&authority)
+        .nonce_authority(programmatic_signer)
+        .funded_account(programmatic_signer)
+        .payload_ix(transfer(&programmatic_signer, &recipient, 1_000_000))
+        .check_err(Error::MissingProgrammaticSigner)
+        .execute();
+}
+
+#[test]
+fn allows_relay_cosigner_before_programmatic_authority() {
+    let cosigner = Keypair::new();
+    let authority = Keypair::new();
+    let programmatic_signer =
+        ProgrammaticSigner::derive_address(&ID, &ed25519::VERIFIER_ID, &authority.pubkey());
+    let recipient = Address::new_unique();
+
+    // A co-signer without a programmatic signer approves by signing the outer transaction instead
+    let result = ExecuteBuilder::default()
+        .unsigned_authority(cosigner.pubkey())
+        .relay_signer(cosigner.pubkey())
         .authority(&authority)
         .nonce_authority(programmatic_signer)
         .funded_account(programmatic_signer)
@@ -1347,6 +1368,6 @@ fn other_verifier_only_promotes_its_own_programmatic_signer() {
         .nonce_authority(ed25519_signer)
         .funded_account(ed25519_signer)
         .payload_ix(transfer(&ed25519_signer, &recipient, 1_000_000))
-        .check_err(ProgramError::MissingRequiredSignature)
+        .check_err(Error::MissingProgrammaticSigner)
         .execute();
 }

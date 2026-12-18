@@ -829,6 +829,12 @@
         "name": "invalidAccountIndex",
         "code": 8,
         "message": "An authority signature or relay signer references an out-of-range or duplicate account index"
+      },
+      {
+        "kind": "errorNode",
+        "name": "missingProgrammaticSigner",
+        "code": 9,
+        "message": "An authority signature does not authorize a programmatic signer in the execution message"
       }
     ]
   }

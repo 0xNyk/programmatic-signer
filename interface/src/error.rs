@@ -82,6 +82,17 @@ pub enum Error {
         )
     )]
     InvalidAccountIndex = 8,
+    /// An authority signature does not authorize a programmatic signer in the execution message.
+    #[cfg_attr(
+        feature = "codama",
+        codama(
+            error(
+                message = "An authority signature does not authorize a programmatic signer in the \
+                           execution message"
+            )
+        )
+    )]
+    MissingProgrammaticSigner = 9,
 }
 
 impl From<Error> for ProgramError {

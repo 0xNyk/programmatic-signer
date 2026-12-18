@@ -1,6 +1,7 @@
 use {
     solana_address::Address,
     solana_hash::Hash,
+    solana_instruction::{AccountMeta, Instruction as SolanaInstruction},
     solana_keypair::Keypair,
     solana_message::{MessageHeader, v1},
     solana_signer::{Signer, SignerError},
@@ -19,14 +20,29 @@ fn sample_message(
     authorities: &[&Keypair],
 ) -> v1::Message {
     let authority_pubkeys = authorities.iter().map(|kp| kp.pubkey()).collect::<Vec<_>>();
-    let programmatic_signer =
-        ProgrammaticSigner::derive_address(program_id, &VERIFIER_ID, &authority_pubkeys[0]);
+    let programmatic_signers = authority_pubkeys
+        .iter()
+        .map(|authority| ProgrammaticSigner::derive_address(program_id, &VERIFIER_ID, authority))
+        .collect::<Vec<_>>();
+    // The first programmatic signer is the nonce authority. Any others sign a payload instruction,
+    // since `Execute` only accepts authority signatures that authorize a programmatic signer.
+    let payload = (programmatic_signers.len() > 1)
+        .then(|| SolanaInstruction {
+            program_id: Address::new_unique(),
+            accounts: programmatic_signers[1..]
+                .iter()
+                .map(|signer| AccountMeta::new_readonly(*signer, true))
+                .collect(),
+            data: vec![],
+        })
+        .into_iter()
+        .collect::<Vec<_>>();
     execution_message(
         program_id,
         nonce_account,
-        &programmatic_signer,
+        &programmatic_signers[0],
         Hash::new_from_array([1; 32]),
-        &[],
+        &payload,
         &authority_pubkeys,
     )
     .unwrap()
@@ -146,12 +162,13 @@ fn signs_multiple_authorities_in_account_index_order() {
         .collect::<Vec<_>>();
     expected.sort_by_key(|(account_index, _)| *account_index);
 
+    // Signers are Alice's programmatic signer, Bob's programmatic signer, Alice, then Bob
     assert_eq!(
         signatures
             .iter()
             .map(|(account_index, _)| *account_index)
             .collect::<Vec<_>>(),
-        vec![1, 2]
+        vec![2, 3]
     );
     assert_eq!(signatures, expected);
 }
@@ -200,4 +217,39 @@ fn sign_and_execute_builds_valid_execute_instruction() {
         }
         other => panic!("expected Execute instruction, got {other:?}"),
     }
+}
+
+#[test]
+fn rejects_signer_without_programmatic_signer() {
+    // `Execute` rejects offchain signatures that authorize no programmatic signer, so the helper
+    // refuses to produce one. Such signers must sign the relay transaction instead.
+    let program_id = id();
+    let authority = Keypair::new();
+    let cosigner = Keypair::new();
+    let programmatic_signer =
+        ProgrammaticSigner::derive_address(&program_id, &VERIFIER_ID, &authority.pubkey());
+    let message = execution_message(
+        &program_id,
+        &Address::new_unique(),
+        &programmatic_signer,
+        Hash::new_from_array([1; 32]),
+        &[],
+        &[authority.pubkey(), cosigner.pubkey()],
+    )
+    .unwrap();
+
+    assert_eq!(
+        sign_execution_message(&program_id, &message, &[&authority, &cosigner]),
+        Err(SignerError::InvalidInput(format!(
+            "{} has no programmatic signer in the message, so it must sign the relay transaction \
+             instead",
+            cosigner.pubkey()
+        )))
+    );
+    assert_eq!(
+        sign_execution_message(&program_id, &message, &[&authority])
+            .unwrap()
+            .len(),
+        1
+    );
 }

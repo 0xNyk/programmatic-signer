@@ -182,7 +182,8 @@ fn validate_nonce_account(
 /// a relay signer (`relay_signers`), or a derived programmatic signer.
 ///
 /// Each message signature is checked by invoking its verifier program from `verifiers` (see
-/// [`spl_programmatic_signer_verifier_interface`]).
+/// [`spl_programmatic_signer_verifier_interface`]), and must authorize the authority's programmatic
+/// signer derived under that verifier.
 #[inline(never)]
 fn verify_signers(
     program_id: &Address,
@@ -229,30 +230,31 @@ fn verify_signers(
         )?;
         verified[index] = Some(VerifiedSigner::Message);
 
-        // Skip PDA derivation once every required signer is already verified
-        if verified.iter().all(Option::is_some) {
-            continue;
-        }
-
         // Only message signatures allow the program to sign for a programmatic signer, and only
         // for the one derived under the verifier that accepted the signature
         let verifier = *verifier.address();
         let (programmatic_address, bump) =
             ProgrammaticSigner::derive_address_and_bump(program_id, &verifier, account.address());
-        if let Some((_, entry)) =
+        // The relayer chooses `verifier_index`, so only the programmatic signer's address binds a
+        // signature to its verifier. A signature that authorizes no programmatic signer could be
+        // forged through a verifier that accepts anything, so it can't approve the message.
+        // Co-signers without a programmatic signer must sign the outer transaction as relay
+        // signers.
+        let Some((_, entry)) =
             signer_accounts
                 .iter()
                 .zip(&mut verified)
                 .find(|(candidate, entry)| {
                     entry.is_none() && candidate.address() == &programmatic_address
                 })
-        {
-            *entry = Some(VerifiedSigner::Programmatic {
-                authority_index: sig.account_index,
-                verifier,
-                bump,
-            });
-        }
+        else {
+            return Err(Error::MissingProgrammaticSigner.into());
+        };
+        *entry = Some(VerifiedSigner::Programmatic {
+            authority_index: sig.account_index,
+            verifier,
+            bump,
+        });
     }
 
     // Verify relay signers and allow them to sign CPIs (can upgrade a message signer)
