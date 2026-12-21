@@ -299,8 +299,7 @@ fn invoke_verifier(
     message_bytes: &[u8],
     verify_data: &mut Vec<u8>,
 ) -> ProgramResult {
-    // Self-CPI is allowed by the runtime, so `Verify` data would otherwise be parsed as one of
-    // this program's own instructions
+    // The runtime allows self-CPI, but this program does not implement `Verify`
     if verifier.address() == program_id {
         return Err(ProgramError::IncorrectProgramId);
     }

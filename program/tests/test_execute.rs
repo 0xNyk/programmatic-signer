@@ -1333,8 +1333,6 @@ fn rejects_out_of_range_verifier_index() {
 
 #[test]
 fn rejects_programmatic_signer_program_as_verifier() {
-    // Self-CPI is allowed by the runtime, so `Verify` data would otherwise be parsed as one of the
-    // program's own instructions
     ExecuteBuilder::default()
         .mutate_execute_ix(|ix| {
             let verifier = ix.accounts.last_mut().unwrap();
