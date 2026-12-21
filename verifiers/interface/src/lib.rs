@@ -79,7 +79,6 @@ pub struct Verify<'a> {
 }
 
 /// A parsed verifier instruction defined by this interface.
-#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VerifierInstruction<'a> {
     /// Checks `signature` by `accounts[0]` over `message`.
