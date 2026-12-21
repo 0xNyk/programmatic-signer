@@ -10361,6 +10361,7 @@ dependencies = [
 name = "spl-programmatic-signer-program"
 version = "0.1.0"
 dependencies = [
+ "fips204",
  "mollusk-svm",
  "pinocchio",
  "solana-account",
@@ -10377,6 +10378,7 @@ dependencies = [
  "solana-signer",
  "solana-system-interface",
  "spl-programmatic-signer-interface",
+ "spl-programmatic-signer-mldsa44-verifier-interface",
  "spl-programmatic-signer-verifier-interface",
  "test-case",
  "wincode",
