@@ -118,6 +118,7 @@ fn rejects_wrong_signature_length(len: usize) {
 #[test_case(|data| data[0] ^= 1; "wrong discriminator first byte")]
 #[test_case(|data| data[7] ^= 1; "wrong discriminator last byte")]
 #[test_case(|data| data.push(0); "trailing bytes")]
+#[test_case(|data| *data = vec![2]; "reserved close tag")]
 #[test_case(|data| data.clear(); "empty")]
 fn rejects_malformed_data(mutate: fn(&mut Vec<u8>)) {
     VerifyBuilder::default()

@@ -18,7 +18,9 @@ program-id = "6WGm5ZRV9xLUVZ6ebdqj1NnWywPHwWvyH5Ugk3DBDyNf"
 workspace = true
 
 [dependencies]
-pinocchio = { workspace = true }
+pinocchio = { workspace = true, features = ["account-resize", "cpi"] }
+pinocchio-system = { workspace = true }
+solana-ml-dsa = { workspace = true }
 spl-programmatic-signer-mldsa44-verifier-interface = { workspace = true }
 spl-programmatic-signer-verifier-interface = { workspace = true }
 

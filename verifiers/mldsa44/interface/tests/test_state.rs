@@ -87,3 +87,23 @@ fn rejects_truncated_header() {
     let data = identity_data(&public_key());
     assert!(IdentityHeader::view(&data[..IdentityHeader::LEN - 1]).is_none());
 }
+
+#[test]
+fn init_writes_header_in_place() {
+    let public_key = public_key();
+    let mut data = vec![0xff; 10_240];
+    let header = IdentityHeader::init(&mut data, &public_key).unwrap();
+    assert_eq!(header, &IdentityHeader::new(&public_key));
+    assert_eq!(
+        data[..IdentityHeader::LEN],
+        identity_data(&public_key)[..IdentityHeader::LEN]
+    );
+    // Only the header is written
+    assert!(data[IdentityHeader::LEN..].iter().all(|&byte| byte == 0xff));
+}
+
+#[test]
+fn init_rejects_data_shorter_than_header() {
+    let mut data = vec![0; IdentityHeader::LEN - 1];
+    assert!(IdentityHeader::init(&mut data, &public_key()).is_none());
+}

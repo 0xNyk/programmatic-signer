@@ -4686,6 +4686,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pinocchio-system"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b24e17c769db7cc75a16bba2d70f953c8eaf33ef7d696bdde005cf6d9322833"
+dependencies = [
+ "pinocchio",
+ "solana-address 2.9.0",
+]
+
+[[package]]
 name = "pkcs8"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10318,9 +10328,11 @@ dependencies = [
  "fips204",
  "mollusk-svm",
  "pinocchio",
+ "pinocchio-system",
  "solana-account",
  "solana-address 2.9.0",
  "solana-instruction 4.0.0",
+ "solana-ml-dsa",
  "solana-program-error",
  "solana-rent",
  "spl-programmatic-signer-mldsa44-verifier-interface",

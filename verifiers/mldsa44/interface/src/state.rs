@@ -72,6 +72,21 @@ impl IdentityHeader {
         let header = Self::from_bytes(account_data.get(..Self::LEN)?).ok()?;
         (header.version == Self::PREPARED_VERSION).then_some(header)
     }
+
+    /// Writes the header of a [`Self::PREPARED_VERSION`] identity for `public_key` in place at
+    /// the start of account data, without building it on the stack first. Returns `None` if the
+    /// data is too short.
+    #[inline]
+    pub fn init<'a>(
+        account_data: &'a mut [u8],
+        public_key: &[u8; PUBLIC_KEY_LEN],
+    ) -> Option<&'a mut Self> {
+        let header = Self::from_bytes_mut(account_data.get_mut(..Self::LEN)?).ok()?;
+        header.version = Self::PREPARED_VERSION;
+        header.padding = [0; 3];
+        header.public_key.copy_from_slice(public_key);
+        Some(header)
+    }
 }
 
 /// A complete identity account.
