@@ -5,13 +5,13 @@ use {
     },
     pinocchio::{
         AccountView, Address, ProgramResult, error::ProgramError, no_allocator,
-        nostd_panic_handler, program_entrypoint,
+        nostd_panic_handler, program_entrypoint_with_r2,
     },
     spl_programmatic_signer_mldsa44_verifier_interface::instruction::IdentityInstruction,
     spl_programmatic_signer_verifier_interface::{VerifierInstruction, Verify},
 };
 
-program_entrypoint!(process_instruction);
+program_entrypoint_with_r2!(process_instruction);
 // Nothing allocates: instructions read borrowed instruction and account data
 no_allocator!();
 nostd_panic_handler!();
