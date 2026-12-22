@@ -104,8 +104,11 @@ fn rejects_wrong_signature_length(len: usize) {
     );
 }
 
-#[test_case(|data| data.truncate(2); "truncated")]
-#[test_case(|data| data[0] = 1; "other tag")]
+#[test_case(|data| data.truncate(7); "truncated discriminator")]
+#[test_case(|data| data.truncate(10); "missing signature")]
+#[test_case(|data| data[0] ^= 1; "wrong first discriminator byte")]
+#[test_case(|data| data[7] ^= 1; "wrong last discriminator byte")]
+#[test_case(|data| data.push(0); "trailing byte")]
 #[test_case(|data| data.clear(); "empty")]
 fn rejects_malformed_data(mutate: fn(&mut Vec<u8>)) {
     let mut instruction = signed(&Keypair::new(), MESSAGE);

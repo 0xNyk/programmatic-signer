@@ -15,6 +15,7 @@ crate-type = ["rlib"]
 workspace = true
 
 [dependencies]
+spl-discriminator = { workspace = true }
 wincode = { workspace = true, features = ["alloc", "derive"] }
 
 [dev-dependencies]

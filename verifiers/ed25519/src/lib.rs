@@ -11,7 +11,7 @@ use {
         AccountView, Address, ProgramResult, error::ProgramError, no_allocator,
         nostd_panic_handler, program_entrypoint_with_r2,
     },
-    spl_programmatic_signer_verifier_interface::VerifierInstruction,
+    spl_programmatic_signer_verifier_interface::{VerifierInstruction, Verify},
 };
 
 /// Byte length of an Ed25519 signature.
@@ -27,7 +27,7 @@ fn process_instruction(
     accounts: &mut [AccountView],
     instruction_data: &[u8],
 ) -> ProgramResult {
-    let Some(VerifierInstruction::Verify { signature, message }) =
+    let Some(VerifierInstruction::Verify(Verify { signature, message })) =
         VerifierInstruction::parse(instruction_data)
     else {
         return Err(ProgramError::InvalidInstructionData);
